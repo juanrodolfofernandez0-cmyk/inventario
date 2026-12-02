@@ -87,7 +87,7 @@ video{width:100%;border-radius:12px;background:#000}
 <div class="card">
   <button class="btn" id="camBtn">📷 Escanear</button>
   <div id="camWrap" class="hide" style="margin-top:10px">
-    <video id="video" muted playsinline></video>
+    <div id="reader"></div>
     <button class="btn s" id="camStop" style="margin-top:8px">Detener cámara</button>
   </div>
   <div style="margin-top:10px">
@@ -118,7 +118,7 @@ video{width:100%;border-radius:12px;background:#000}
   <div id="discLista"></div>
 </div>
 
-<script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
 'use strict';
 // ===== Configuración =====
@@ -344,31 +344,26 @@ async function deshacer() {
   await pull();
 }
 
-// ===== Cámara (ZXing) =====
-let reader = null, escaneando = false;
+// ===== Cámara (html5-qrcode: motor con mejor lectura en iPhone) =====
+let scanner = null, escaneando = false;
 async function startScan() {
-  if (!window.ZXing) { alert('La librería de escaneo no cargó (¿hay internet?). Captura el SKU manualmente.'); return; }
+  if (!window.Html5Qrcode) { alert('La librería de escaneo no cargó (¿hay internet?). Captura el SKU manualmente.'); return; }
   try {
-    reader = new ZXing.BrowserMultiFormatReader();
-    let devId;
-    try {
-      const devs = await reader.listVideoInputDevices();
-      if (devs.length) devId = devs[devs.length - 1].deviceId; // en Android suele ser la cámara trasera
-    } catch (e) {}
     $('#camWrap').classList.remove('hide');
     $('#camBtn').textContent = '📷 Escaneando… (apunta al código)';
     escaneando = true;
-    await reader.decodeFromVideoDevice(devId, 'video', (res) => {
-      if (res && escaneando) { stopScan(); alLeerSku(res.getText()); }
-    });
+    scanner = new Html5Qrcode('reader');
+    await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 300, height: 170 } },
+      (texto) => { if (escaneando) { const t = texto; stopScan(); alLeerSku(t); } },
+      () => {});
   } catch (e) {
     stopScan();
     alert('No se pudo abrir la cámara (' + (e.name || e.message || e) + '). Captura el SKU manualmente.');
   }
 }
-function stopScan() {
+async function stopScan() {
   escaneando = false;
-  if (reader) { try { reader.reset(); } catch (e) {} }
+  if (scanner) { try { await scanner.stop(); scanner.clear(); } catch (e) {} scanner = null; }
   $('#camWrap').classList.add('hide');
   $('#camBtn').textContent = '📷 Escanear';
 }
