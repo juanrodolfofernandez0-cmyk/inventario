@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Inventario Destino — Escaneo por tienda</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--tx:#f1f5f9;--mu:#94a3b8;--bd:#334155;--ok:#22c55e;--warn:#eab308;--ko:#ef4444;--acc:#0ea5e9}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;padding:10px;max-width:640px;margin:0 auto}
+h1{font-size:19px}
+.mu{color:var(--mu);font-size:13px}
+.hide{display:none!important}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px;margin-top:10px}
+.btn{background:var(--acc);color:#fff;border:none;border-radius:12px;padding:14px 16px;font-size:17px;font-weight:700;cursor:pointer;min-height:54px;width:100%}
+.btn:active{opacity:.8}
+.btn.s{background:var(--bd);font-weight:600}
+.btn.ko{background:var(--ko)}
+.btn.ok{background:var(--ok)}
+.btn:disabled{opacity:.45}
+.iconbtn{background:var(--bd);color:var(--tx);border:none;border-radius:10px;padding:10px 12px;font-size:16px;cursor:pointer;min-height:44px}
+select,input[type=text],input[type=number]{width:100%;padding:13px;border:1px solid var(--bd);border-radius:12px;background:var(--bg);color:var(--tx);font-size:17px}
+label{font-size:13px;color:var(--mu);display:block;margin-bottom:4px}
+.row{display:flex;gap:8px}.row>*{flex:1}
+header{display:flex;align-items:center;gap:8px}
+header .sp{flex:1}
+#sync{font-size:12px;color:var(--mu);margin-top:2px}
+.bar{background:var(--bd);border-radius:99px;height:12px;overflow:hidden;margin-top:6px}
+.bar>i{display:block;height:100%;background:var(--ok);border-radius:99px;transition:width .3s}
+.bar>i.parcial{background:var(--warn)}.bar>i.excedido{background:var(--ko)}
+.resumen{display:flex;gap:8px;text-align:center}
+.resumen>div{flex:1;background:var(--bg);border:1px solid var(--bd);border-radius:12px;padding:10px 4px}
+.resumen b{font-size:21px;display:block}
+.chip{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:700}
+.chip.pendiente{background:#475569;color:#fff}
+.chip.parcial{background:var(--warn);color:#422006}
+.chip.completo{background:var(--ok);color:#052e16}
+.chip.excedido{background:var(--ko);color:#fff}
+.renglon{border:1px solid var(--bd);border-radius:12px;padding:10px;margin-top:8px;background:var(--bg)}
+.renglon .sku{font-size:18px;font-weight:800}
+.renglon .nums{font-size:15px;margin-top:2px}
+#discBanner{background:#7f1d1d;border:2px solid var(--ko);color:#fff;border-radius:12px;padding:12px;margin-top:10px;font-size:16px;font-weight:700;text-align:center}
+#okBanner{background:#14532d;border:2px solid var(--ok);color:#fff;border-radius:12px;padding:10px;margin-top:10px;font-size:15px;font-weight:700;text-align:center}
+.qty{display:flex;gap:8px;align-items:stretch}
+.qty button{width:64px;flex:none;font-size:26px}
+.qty input{text-align:center;font-size:22px;font-weight:800}
+video{width:100%;border-radius:12px;background:#000}
+.disc-item{border:1px solid var(--ko);border-radius:10px;padding:8px 10px;margin-top:6px;background:#450a0a;font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>📦 Inventario Destino</h1>
+    <div id="sync">Cargando…</div>
+  </div>
+  <div class="sp"></div>
+  <button class="iconbtn" id="devBtn" title="Nombre de este dispositivo">📱</button>
+  <button class="iconbtn" id="lockBtn" title="Cambiar contraseña del dispositivo">🔒</button>
+  <button class="iconbtn" id="refreshBtn" title="Actualizar datos">🔄</button>
+</header>
+
+<div class="card">
+  <div class="row">
+    <div>
+      <label>Folio / embarque</label>
+      <select id="folioSel"></select>
+    </div>
+    <div>
+      <label>Tienda destino</label>
+      <select id="tiendaSel">
+        <option value="Todas">Todas</option>
+        <option value="94">94</option>
+        <option value="328">328</option>
+        <option value="1342">1342</option>
+        <option value="1343">1343</option>
+      </select>
+    </div>
+  </div>
+  <div class="resumen" style="margin-top:10px">
+    <div><b id="sumRenglones">–</b><span class="mu">renglones completos</span></div>
+    <div><b id="sumPiezas">–</b><span class="mu">piezas esc. / esperadas</span></div>
+  </div>
+  <div class="bar"><i id="sumBar" style="width:0%"></i></div>
+</div>
+
+<div class="card">
+  <button class="btn" id="camBtn">📷 Escanear</button>
+  <div id="camWrap" class="hide" style="margin-top:10px">
+    <video id="video" muted playsinline></video>
+    <button class="btn s" id="camStop" style="margin-top:8px">Detener cámara</button>
+  </div>
+  <div style="margin-top:10px">
+    <label>SKU (código de barras o captura manual)</label>
+    <input type="text" id="sku" inputmode="text" autocomplete="off" placeholder="Escanea o escribe el SKU">
+  </div>
+  <div id="discBanner" class="hide"></div>
+  <div id="okBanner" class="hide"></div>
+  <div style="margin-top:10px">
+    <label>Cantidad</label>
+    <div class="qty">
+      <button class="btn s" id="qMinus">−</button>
+      <input type="number" id="cant" value="1" min="1" inputmode="numeric">
+      <button class="btn s" id="qPlus">+</button>
+    </div>
+  </div>
+  <button class="btn ok" id="regBtn" style="margin-top:12px;font-size:20px;min-height:62px">✅ Registrar</button>
+  <button class="btn s" id="undoBtn" style="margin-top:8px">↩️ Deshacer último escaneo</button>
+</div>
+
+<div class="card">
+  <b>Renglones del maestro</b>
+  <div id="lista"></div>
+</div>
+
+<div class="card" id="discCard">
+  <b>⚠️ Discrepancias de este folio</b>
+  <div id="discLista"></div>
+</div>
+
+<script src="https://unpkg.com/@zxing/library@0.21.3/umd/zxing.min.js"></script>
+<script>
+'use strict';
+// ===== Configuración =====
+// API: pega aquí la URL /exec del Web App de Apps Script DESPUÉS de desplegar Codigo.gs.
+const API = 'https://script.google.com/macros/s/AKfycbzl4BaSf-PDtTmoBbPOT3-FrkF_CYWgTuMbSNJupnCiOSiiBYK0__Jl3o3gwGW2I7e2/exec';
+const KEY = 'Inv-2026-xK9'; // debe ser IGUAL a KEY en Codigo.gs. La CONTRASEÑA no va en este archivo.
+
+// ===== Estado y persistencia local =====
+let DPASS = ''; try { DPASS = localStorage.getItem('inv_pass') || ''; } catch (e) {}
+let DEV = ''; try { DEV = localStorage.getItem('inv_dev') || ''; } catch (e) {}
+if (!DEV) { DEV = 'Disp-' + Math.random().toString(36).slice(2, 6).toUpperCase(); try { localStorage.setItem('inv_dev', DEV); } catch (e) {} }
+let PEND = []; try { PEND = JSON.parse(localStorage.getItem('inv_pend') || '[]'); } catch (e) { PEND = []; }
+let D = { maestro: [], escaneos: [] };
+try { const c = JSON.parse(localStorage.getItem('inv_cache') || 'null'); if (c && c.maestro) D = c; } catch (e) {}
+let lastScanId = ''; try { lastScanId = localStorage.getItem('inv_last') || ''; } catch (e) {}
+
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const savePend = () => { try { localStorage.setItem('inv_pend', JSON.stringify(PEND)); } catch (e) {} };
+const saveCache = () => { try { localStorage.setItem('inv_cache', JSON.stringify(D)); } catch (e) {} };
+const saveLast = () => { try { localStorage.setItem('inv_last', lastScanId); } catch (e) {} };
+function setSync(t) { $('#sync').textContent = t + (PEND.length ? ' · ⏳ ' + PEND.length + ' por subir' : ''); }
+
+// ===== Comunicación con el servidor (patrón del checador) =====
+async function call(a, d) {
+  const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ key: KEY, pass: DPASS, action: a, ...d }) });
+  return r.json();
+}
+async function login() {
+  if (!API) { alert('Falta configurar la URL del servidor (API) en la app.'); return false; }
+  const p = prompt('Contraseña del dispositivo:');
+  if (!p) return false;
+  try {
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ key: KEY, pass: p, action: 'auth' }) }).then(x => x.json());
+    if (r.ok) { DPASS = p; try { localStorage.setItem('inv_pass', p); } catch (e) {} return true; }
+  } catch (e) {}
+  alert('Contraseña incorrecta o sin conexión.');
+  return false;
+}
+// push: intenta enviar; si falla, guarda en la cola offline y se sube solo al volver la conexión.
+async function push(a, d) {
+  if (!API) { alert('Falta configurar la URL del servidor (API) en la app.'); return null; }
+  try {
+    const r = await call(a, d);
+    if (!r.ok) throw new Error(r.error || 'error');
+    if (a === 'scan' && r.id) { lastScanId = r.id; saveLast(); }
+    setSync('☁️ Sincronizado con Google Sheets');
+    return r;
+  } catch (e) {
+    PEND.push({ a, d }); savePend();
+    setSync('⚠️ Sin conexión: guardado en este equipo, se subirá solo');
+    return null;
+  }
+}
+async function flushPend() {
+  if (!API || !PEND.length) return;
+  for (const p of PEND.slice()) {
+    try {
+      const r = await call(p.a, p.d);
+      if (!r.ok) throw new Error(r.error || 'error');
+      if (p.a === 'scan' && r.id) { lastScanId = r.id; saveLast(); }
+      PEND.splice(PEND.indexOf(p), 1);
+    } catch (e) { break; }
+  }
+  savePend();
+  if (!PEND.length) setSync('☁️ Sincronizado con Google Sheets');
+}
+async function pull() {
+  if (!API) { setSync('⚠️ Falta configurar la URL del servidor (API)'); render(); return false; }
+  if (!DPASS) {
+    if (!(await login())) { setSync('🔒 Dispositivo no activado: toca 🔒 y escribe la contraseña'); render(); return false; }
+  }
+  await flushPend();
+  try {
+    const r = await call('get');
+    if (!r.ok) throw new Error(r.error || 'error');
+    D.maestro = r.maestro || [];
+    D.escaneos = r.escaneos || [];
+    saveCache();
+    setSync('☁️ Sincronizado con Google Sheets');
+    render();
+    return true;
+  } catch (e) {
+    setSync('⚠️ Sin conexión: usando datos guardados en este equipo');
+    render();
+    return false;
+  }
+}
+// ===== Cálculo de estado (Maestro vs Escaneos, en el cliente) =====
+const folioSel = () => $('#folioSel').value || '';
+const tiendaSel = () => $('#tiendaSel').value || 'Todas';
+// Escaneos visibles = los del servidor + los que aún están en la cola offline de este equipo.
+function escaneosVisibles() {
+  const pend = PEND.filter(p => p.a === 'scan').map(p => ({ id: p.d._tmp, folio: p.d.folio, sku: p.d.sku, tienda: p.d.tienda, cant: p.d.cant, ms: p.d.ms, pend: true }));
+  return D.escaneos.concat(pend);
+}
+function mapaEscaneado(folio) {
+  const m = new Map();
+  escaneosVisibles().forEach(s => {
+    if (String(s.folio) !== String(folio)) return;
+    const k = String(s.sku) + '|' + String(s.tienda);
+    m.set(k, (m.get(k) || 0) + (Number(s.cant) || 0));
+  });
+  return m;
+}
+function filasActuales() {
+  const f = folioSel(), t = tiendaSel(), mapa = mapaEscaneado(f);
+  return D.maestro
+    .filter(r => String(r.folio) === String(f) && (t === 'Todas' || String(r.tienda) === String(t)))
+    .map(r => {
+      const escaneado = mapa.get(String(r.sku) + '|' + String(r.tienda)) || 0;
+      const esperada = Number(r.esperada) || 0;
+      const estado = escaneado === 0 ? 'pendiente' : escaneado < esperada ? 'parcial' : escaneado === esperada ? 'completo' : 'excedido';
+      return { ...r, escaneado, estado };
+    });
+}
+// ¿El SKU va a la tienda elegida dentro de este folio? Devuelve {ok, msg, tiendasDondeEsta}
+function revisarSku(sku, folio, tienda) {
+  const delFolio = D.maestro.filter(r => String(r.folio) === String(folio) && String(r.sku) === String(sku));
+  if (!delFolio.length) return { ok: false, msg: '⚠️ El SKU ' + sku + ' NO está en el maestro de este folio' };
+  if (tienda !== 'Todas') {
+    if (delFolio.some(r => String(r.tienda) === String(tienda))) return { ok: true, msg: '' };
+    return { ok: false, msg: '⚠️ Ese SKU va a otra tienda (' + delFolio.map(r => r.tienda).join(', ') + '), NO a la ' + tienda };
+  }
+  return { ok: true, msg: '', tiendas: [...new Set(delFolio.map(r => String(r.tienda)))] };
+}
+function pintarRevision() {
+  const sku = $('#sku').value.trim(), f = folioSel(), t = tiendaSel();
+  const bD = $('#discBanner'), bO = $('#okBanner');
+  bD.classList.add('hide'); bO.classList.add('hide');
+  if (!sku || !f) return;
+  const rev = revisarSku(sku, f, t);
+  if (!rev.ok) { bD.textContent = rev.msg + ' — si lo registras, quedará marcado como DISCREPANCIA'; bD.classList.remove('hide'); }
+  else {
+    const row = D.maestro.find(r => String(r.folio) === String(f) && String(r.sku) === String(sku) && (t === 'Todas' || String(r.tienda) === String(t)));
+    if (row) { bO.textContent = '✔ ' + esc(row.desc || '') + ' — va a la tienda ' + row.tienda; bO.classList.remove('hide'); }
+  }
+}
+
+// ===== Render =====
+function render() {
+  // Selector de folios (desde el maestro), conservando la elección guardada
+  const folios = [...new Set(D.maestro.map(r => String(r.folio)))];
+  const guardado = (() => { try { return localStorage.getItem('inv_folio') || ''; } catch (e) { return ''; } })();
+  const actual = folioSel();
+  $('#folioSel').innerHTML = folios.length
+    ? folios.map(f => '<option value="' + esc(f) + '"' + (f === (actual || guardado) ? ' selected' : '') + '>' + esc(f) + '</option>').join('')
+    : '<option value="">(sin maestro cargado)</option>';
+  const tGuardada = (() => { try { return localStorage.getItem('inv_tienda') || 'Todas'; } catch (e) { return 'Todas'; } })();
+  if (!$('#tiendaSel').dataset.set) { $('#tiendaSel').value = tGuardada; $('#tiendaSel').dataset.set = '1'; }
+
+  const filas = filasActuales();
+  const completos = filas.filter(r => r.estado === 'completo' || r.estado === 'excedido').length;
+  const pzEsp = filas.reduce((a, r) => a + r.esperada, 0);
+  $('#sumRenglones').textContent = filas.length ? completos + ' / ' + filas.length : '–';
+  $('#sumPiezas').textContent = filas.length ? filas.reduce((a, r) => a + r.escaneado, 0) + ' / ' + pzEsp : '–';
+  $('#sumBar').style.width = pzEsp ? Math.min(100, Math.round(100 * filas.reduce((a, r) => a + r.escaneado, 0) / pzEsp)) + '%' : '0%';
+  $('#sumBar').className = filas.some(r => r.estado === 'excedido') ? 'excedido' : '';
+
+  const chipTxt = { pendiente: 'Pendiente', parcial: 'Parcial', completo: '✔ Completo', excedido: '⚠️ Excedido' };
+  $('#lista').innerHTML = filas.length ? filas.map(r => {
+    const pct = r.esperada ? Math.min(100, Math.round(100 * r.escaneado / r.esperada)) : (r.escaneado ? 100 : 0);
+    return '<div class="renglon">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="sku">' + esc(r.sku) + '</span><span class="chip ' + r.estado + '">' + chipTxt[r.estado] + '</span></div>' +
+      '<div class="mu">' + esc(r.desc || '') + '</div>' +
+      '<div class="nums">Tienda <b>' + esc(r.tienda) + '</b> · Escaneado <b>' + r.escaneado + '</b> de <b>' + r.esperada + '</b></div>' +
+      '<div class="bar"><i class="' + (r.estado === 'parcial' ? 'parcial' : r.estado === 'excedido' ? 'excedido' : '') + '" style="width:' + pct + '%"></i></div>' +
+      '</div>';
+  }).join('') : '<div class="mu" style="margin-top:8px">Sin renglones para este folio y tienda.</div>';
+
+  // Discrepancias del folio: escaneos cuyo SKU no va a esa tienda (o no está en el folio)
+  const f = folioSel();
+  const claves = new Set(D.maestro.filter(r => String(r.folio) === String(f)).map(r => String(r.sku) + '|' + String(r.tienda)));
+  const discs = escaneosVisibles().filter(s => String(s.folio) === String(f) && !claves.has(String(s.sku) + '|' + String(s.tienda)));
+  $('#discLista').innerHTML = discs.length ? discs.map(s =>
+    '<div class="disc-item">⚠️ <b>' + esc(s.sku) + '</b> · tienda registrada: <b>' + esc(s.tienda) + '</b> · ' + s.cant + ' pza(s)' + (s.pend ? ' · ⏳ por subir' : '') + '</div>'
+  ).join('') : '<div class="mu" style="margin-top:6px">Sin discrepancias. ✔</div>';
+  pintarRevision();
+}
+
+// ===== Registro de escaneos =====
+async function registrar() {
+  const sku = $('#sku').value.trim();
+  const folio = folioSel();
+  if (!folio) { alert('No hay folio elegido (¿ya se cargó el maestro?).'); return; }
+  if (!sku) { alert('Falta el SKU: escanéalo o escríbelo.'); return; }
+  let tienda = tiendaSel();
+  const rev = revisarSku(sku, folio, tienda);
+  let nota = '';
+  if (tienda === 'Todas') {
+    if (rev.ok && rev.tiendas && rev.tiendas.length === 1) tienda = rev.tiendas[0]; // va a una sola tienda: se asigna sola
+    else if (rev.ok) { alert('Ese SKU va a varias tiendas (' + rev.tiendas.join(', ') + '). Elige la tienda destino antes de registrar.'); return; }
+    else { alert('Ese SKU no está en el maestro y no hay tienda destino elegida. Elige la tienda para registrarlo como discrepancia.'); return; }
+  }
+  if (!rev.ok) nota = 'DISCREPANCIA';
+  const cant = Math.max(1, parseInt($('#cant').value, 10) || 1);
+  const d = { folio, sku, tienda, cant, ms: Date.now(), dev: DEV, nota, _tmp: 'local-' + Date.now() };
+  const r = await push('scan', d);
+  if (!r) render(); // quedó en la cola offline: se refleja al momento en la lista
+  else await pull();
+  if (nota) { $('#discBanner').textContent = '⚠️ Registrado como DISCREPANCIA: el SKU ' + sku + ' no va a la tienda ' + tienda; $('#discBanner').classList.remove('hide'); }
+  $('#sku').value = ''; $('#cant').value = 1;
+  if (navigator.vibrate) navigator.vibrate(60);
+  $('#sku').focus();
+}
+async function deshacer() {
+  // Si el último escaneo de este equipo sigue en la cola offline, se quita de la cola.
+  for (let i = PEND.length - 1; i >= 0; i--) {
+    if (PEND[i].a === 'scan') {
+      PEND.splice(i, 1); savePend(); render();
+      setSync('↩️ Último escaneo (pendiente) eliminado de este equipo');
+      return;
+    }
+  }
+  if (!lastScanId) { alert('No hay un escaneo reciente de este dispositivo para deshacer.'); return; }
+  if (!confirm('¿Deshacer el último escaneo registrado en el servidor?')) return;
+  const id = lastScanId;
+  lastScanId = ''; saveLast();
+  D.escaneos = D.escaneos.filter(x => String(x.id) !== String(id));
+  saveCache(); render();
+  await push('delScan', { id });
+  await pull();
+}
+
+// ===== Cámara (ZXing) =====
+let reader = null, escaneando = false;
+async function startScan() {
+  if (!window.ZXing) { alert('La librería de escaneo no cargó (¿hay internet?). Captura el SKU manualmente.'); return; }
+  try {
+    reader = new ZXing.BrowserMultiFormatReader();
+    let devId;
+    try {
+      const devs = await reader.listVideoInputDevices();
+      if (devs.length) devId = devs[devs.length - 1].deviceId; // en Android suele ser la cámara trasera
+    } catch (e) {}
+    $('#camWrap').classList.remove('hide');
+    $('#camBtn').textContent = '📷 Escaneando… (apunta al código)';
+    escaneando = true;
+    await reader.decodeFromVideoDevice(devId, 'video', (res) => {
+      if (res && escaneando) { stopScan(); alLeerSku(res.getText()); }
+    });
+  } catch (e) {
+    stopScan();
+    alert('No se pudo abrir la cámara. Captura el SKU manualmente.');
+  }
+}
+function stopScan() {
+  escaneando = false;
+  if (reader) { try { reader.reset(); } catch (e) {} }
+  $('#camWrap').classList.add('hide');
+  $('#camBtn').textContent = '📷 Escanear';
+}
+function alLeerSku(texto) {
+  $('#sku').value = String(texto || '').trim();
+  if (navigator.vibrate) navigator.vibrate(80);
+  pintarRevision();
+  $('#cant').focus();
+  $('#cant').select();
+}
+
+// ===== Eventos e inicio =====
+$('#folioSel').addEventListener('change', () => { try { localStorage.setItem('inv_folio', folioSel()); } catch (e) {} render(); });
+$('#tiendaSel').addEventListener('change', () => { try { localStorage.setItem('inv_tienda', tiendaSel()); } catch (e) {} render(); });
+$('#sku').addEventListener('input', pintarRevision);
+$('#sku').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#cant').focus(); } });
+$('#qMinus').onclick = () => { $('#cant').value = Math.max(1, (parseInt($('#cant').value, 10) || 1) - 1); };
+$('#qPlus').onclick = () => { $('#cant').value = (parseInt($('#cant').value, 10) || 0) + 1; };
+$('#regBtn').onclick = registrar;
+$('#undoBtn').onclick = deshacer;
+$('#camBtn').onclick = () => { if (!escaneando) startScan(); };
+$('#camStop').onclick = stopScan;
+$('#refreshBtn').onclick = () => pull();
+$('#lockBtn').onclick = async () => { if (await login()) { setSync('🔒 Contraseña actualizada en este dispositivo'); await pull(); } };
+$('#devBtn').onclick = () => {
+  const n = prompt('Nombre de este dispositivo (se guarda en cada escaneo):', DEV);
+  if (n && n.trim()) { DEV = n.trim(); try { localStorage.setItem('inv_dev', DEV); } catch (e) {} alert('Dispositivo: ' + DEV); }
+};
+window.addEventListener('online', async () => { await flushPend(); await pull(); });
+$('#devBtn').textContent = '📱';
+pull();
+
+</script>
+</body>
+</html>
