@@ -118,7 +118,7 @@ video{width:100%;border-radius:12px;background:#000}
   <div id="discLista"></div>
 </div>
 
-<script src="https://unpkg.com/@zxing/library@0.21.3/umd/zxing.min.js"></script>
+<script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script>
 'use strict';
 // ===== Configuración =====
@@ -363,7 +363,7 @@ async function startScan() {
     });
   } catch (e) {
     stopScan();
-    alert('No se pudo abrir la cámara. Captura el SKU manualmente.');
+    alert('No se pudo abrir la cámara (' + (e.name || e.message || e) + '). Captura el SKU manualmente.');
   }
 }
 function stopScan() {
