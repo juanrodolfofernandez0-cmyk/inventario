@@ -112,14 +112,6 @@ video{width:100%;border-radius:12px;background:#000}
   <div id="destBanner" class="hide"></div>
   <div id="discBanner" class="hide"></div>
   <div id="okBanner" class="hide"></div>
-  <div style="margin-top:10px">
-    <label>Cantidad</label>
-    <div class="qty">
-      <button class="btn s" id="qMinus">−</button>
-      <input type="number" id="cant" value="1" min="1" inputmode="numeric">
-      <button class="btn s" id="qPlus">+</button>
-    </div>
-  </div>
   <button class="btn ok" id="regBtn" style="margin-top:12px;font-size:20px;min-height:62px">✅ Registrar</button>
   <button class="btn s" id="undoBtn" style="margin-top:8px">↩️ Deshacer último escaneo</button>
 </div>
@@ -400,7 +392,7 @@ function pintarRevision() {
     // El texto verde anuncia la tienda que sigue SEGUN EL REPARTO (la que toca
     // por orden de lista con lo ya escaneado), no siempre la primera del SKU:
     // antes decia "328" aunque esa tienda ya estuviera completa.
-    const rep = repartir(normSku(sku), f, Math.max(1, parseInt($('#cant').value, 10) || 1), t);
+    const rep = repartir(normSku(sku), f, 1, t); // v3.6: siempre 1 pieza por registro
     let destinoTxt = '';
     if (rep && rep.parts.length) destinoTxt = ' — va a la tienda ' + rep.parts[0].tienda;
     else if (row) destinoTxt = ' — va a la tienda ' + row.tienda;
@@ -503,7 +495,7 @@ async function registrar() {
   const folio = folioSel();
   if (!folio) { alert('No hay folio elegido (¿ya se cargó el maestro?).'); return; }
   if (!crudo) { alert('Falta el SKU: escanéalo o escríbelo.'); return; }
-  const cant = Math.max(1, parseInt($('#cant').value, 10) || 1);
+  const cant = 1; // v3.6: sin campo de cantidad (decision de Juan): cada registro es 1 pieza, escaneada o capturada a mano
   const bD = $('#discBanner'), bG = $('#destBanner');
   const mostrarDestino = texto => { bG.textContent = texto; bG.classList.remove('hide'); };
 
@@ -515,7 +507,7 @@ async function registrar() {
     PEND.push({ a: 'scan', d }); savePend(); render();
     mostrarDestino('📦 Jaba → tienda ' + master.tienda);
     subirEnFondo();
-    $('#sku').value = ''; $('#cant').value = 1;
+    $('#sku').value = '';
     if (navigator.vibrate) navigator.vibrate(60);
     $('#sku').focus();
     return;
@@ -559,7 +551,7 @@ async function registrar() {
     savePend(); render();
     mostrarDestino('→ ' + resumen.pantalla);
     subirEnFondo();
-    $('#sku').value = ''; $('#cant').value = 1;
+    $('#sku').value = '';
     if (navigator.vibrate) navigator.vibrate(60);
     $('#sku').focus();
     return;
@@ -569,7 +561,7 @@ async function registrar() {
   PEND.push({ a: 'scan', d }); savePend(); render();
   if (nota) { bD.textContent = '⚠️ Registrado como DISCREPANCIA: el SKU ' + sku + ' no va a la tienda ' + tienda; bD.classList.remove('hide'); }
   subirEnFondo();
-  $('#sku').value = ''; $('#cant').value = 1;
+  $('#sku').value = '';
   if (navigator.vibrate) navigator.vibrate(60);
   $('#sku').focus();
 }
@@ -626,17 +618,14 @@ function alLeerSku(texto) {
   $('#sku').value = normCode(texto);
   if (navigator.vibrate) navigator.vibrate(80);
   pintarRevision();
-  $('#cant').focus();
-  $('#cant').select();
+  $('#regBtn').focus();
 }
 
 // ===== Eventos e inicio =====
 $('#folioSel').addEventListener('change', async () => { try { localStorage.setItem('inv_folio', folioSel()); } catch (e) {} render(); await pull(); });
 $('#tiendaSel').addEventListener('change', () => { try { localStorage.setItem('inv_tienda', tiendaSel()); } catch (e) {} render(); });
 $('#sku').addEventListener('input', pintarRevision);
-$('#sku').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#cant').focus(); } });
-$('#qMinus').onclick = () => { $('#cant').value = Math.max(1, (parseInt($('#cant').value, 10) || 1) - 1); };
-$('#qPlus').onclick = () => { $('#cant').value = (parseInt($('#cant').value, 10) || 0) + 1; };
+$('#sku').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); registrar(); } });
 $('#regBtn').onclick = registrar;
 $('#undoBtn').onclick = deshacer;
 $('#camBtn').onclick = () => { if (!escaneando) startScan(); };
