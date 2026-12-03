@@ -344,7 +344,12 @@ async function deshacer() {
   await pull();
 }
 
-// ===== Cámara (html5-qrcode: motor con mejor lectura en iPhone) =====
+// ===== Cámara (html5-qrcode) =====
+// v2 (3 dic 2026): las etiquetas reales de Coppel son Code 128 (SKU de 6 dígitos)
+// y las del fabricante Code 39 — confirmado decodificando las fotos de Juan.
+// Se restringen los formatos a códigos 1D (el motor busca menos cosas y lee
+// mejor) y se pide la cámara en alta resolución: con 640x480 un Code 128 corto
+// no tiene píxeles suficientes por barra y por eso no lo leía.
 let scanner = null, escaneando = false;
 async function startScan() {
   if (!window.Html5Qrcode) { alert('La librería de escaneo no cargó (¿hay internet?). Captura el SKU manualmente.'); return; }
@@ -352,8 +357,10 @@ async function startScan() {
     $('#camWrap').classList.remove('hide');
     $('#camBtn').textContent = '📷 Escaneando… (apunta al código)';
     escaneando = true;
-    scanner = new Html5Qrcode('reader');
-    await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 300, height: 170 } },
+    const F = window.Html5QrcodeSupportedFormats;
+    scanner = new Html5Qrcode('reader', F ? { formatsToSupport: [F.CODE_128, F.CODE_39, F.EAN_13, F.ITF, F.UPC_A, F.UPC_E], verbose: false } : undefined);
+    await scanner.start({ facingMode: 'environment' },
+      { fps: 15, qrbox: { width: 320, height: 180 }, videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } },
       (texto) => { if (escaneando) { const t = texto; stopScan(); alLeerSku(t); } },
       () => {});
   } catch (e) {
