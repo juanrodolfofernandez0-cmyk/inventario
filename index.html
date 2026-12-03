@@ -502,10 +502,10 @@ async function registrar() {
   const master = parseMaster(crudo);
   if (master) {
     const d = { folio, sku: master.codigo, tienda: master.tienda, cant, ms: Date.now(), dev: DEV, nota: 'JABA-MASTER', _tmp: 'local-' + Date.now() + '-jaba' };
+    anunciar('¡Jaba a la ' + master.tienda + '!'); // v3.4: la voz anuncia al instante, sin esperar a la red (el guardado va detras)
     const r = await push('scan', d);
     if (r) await pull(); else render();
     mostrarDestino('📦 Jaba → tienda ' + master.tienda);
-    anunciar('¡Jaba a la ' + master.tienda + '!');
     $('#sku').value = ''; $('#cant').value = 1;
     if (navigator.vibrate) navigator.vibrate(60);
     $('#sku').focus();
@@ -534,6 +534,7 @@ async function registrar() {
       if (!confirm('De las ' + cant + ' pieza(s), ' + rep.excedente + ' sobra(n): ya se completan todas las tiendas de la lista (' + rep.parts.map(p => p.tienda + ': ' + p.cant).join(', ') + '). ¿Registrar de todos modos como excedente?')) return;
     }
     const resumen = resumenReparto(sku, folio, rep);
+    anunciar(resumen.voz); // v3.4: anuncio inmediato; antes esperaba a que se guardaran todas las partes y a la resincronizacion (2-5 s de retraso)
     // Un registro por cada parte del reparto (cada uno con su propio folio
     // temporal, para que la deduplicación de v2 no los confunda).
     const partes = rep.parts.slice();
@@ -547,7 +548,6 @@ async function registrar() {
     }
     if (okAlguno) await pull(); else render();
     mostrarDestino('→ ' + resumen.pantalla);
-    anunciar(resumen.voz);
     $('#sku').value = ''; $('#cant').value = 1;
     if (navigator.vibrate) navigator.vibrate(60);
     $('#sku').focus();
