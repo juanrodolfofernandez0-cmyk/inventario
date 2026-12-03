@@ -256,6 +256,15 @@ async function flushPend() {
   savePend();
   if (!PEND.length) setSync('☁️ Sincronizado con Google Sheets');
 }
+// v3.5: subida en segundo plano de la cola local, sin bloquear la pantalla.
+// Al terminar de subir, una sola sincronizacion reconcilia los ids reales.
+let SUBIENDO = false;
+async function subirEnFondo() {
+  if (SUBIENDO) return;
+  SUBIENDO = true;
+  try { await flushPend(); if (!PEND.length) await pull(); } catch (e) {}
+  SUBIENDO = false;
+}
 async function pull() {
   if (!API) { setSync('⚠️ Falta configurar la URL del servidor (API)'); render(); return false; }
   if (!DPASS) {
@@ -502,10 +511,10 @@ async function registrar() {
   const master = parseMaster(crudo);
   if (master) {
     const d = { folio, sku: master.codigo, tienda: master.tienda, cant, ms: Date.now(), dev: DEV, nota: 'JABA-MASTER', _tmp: 'local-' + Date.now() + '-jaba' };
-    anunciar('¡Jaba a la ' + master.tienda + '!'); // v3.4: la voz anuncia al instante, sin esperar a la red (el guardado va detras)
-    const r = await push('scan', d);
-    if (r) await pull(); else render();
+    anunciar('¡Jaba a la ' + master.tienda + '!'); // v3.4/3.5: anuncio y registro local al instante; la subida va en segundo plano
+    PEND.push({ a: 'scan', d }); savePend(); render();
     mostrarDestino('📦 Jaba → tienda ' + master.tienda);
+    subirEnFondo();
     $('#sku').value = ''; $('#cant').value = 1;
     if (navigator.vibrate) navigator.vibrate(60);
     $('#sku').focus();
@@ -534,20 +543,22 @@ async function registrar() {
       if (!confirm('De las ' + cant + ' pieza(s), ' + rep.excedente + ' sobra(n): ya se completan todas las tiendas de la lista (' + rep.parts.map(p => p.tienda + ': ' + p.cant).join(', ') + '). ¿Registrar de todos modos como excedente?')) return;
     }
     const resumen = resumenReparto(sku, folio, rep);
-    anunciar(resumen.voz); // v3.4: anuncio inmediato; antes esperaba a que se guardaran todas las partes y a la resincronizacion (2-5 s de retraso)
-    // Un registro por cada parte del reparto (cada uno con su propio folio
-    // temporal, para que la deduplicación de v2 no los confunda).
+    anunciar(resumen.voz); // v3.4/3.5: anuncio y registro local al instante; la subida va en segundo plano
+    // v3.5: registro optimista — cada parte del reparto entra a la cola local
+    // (cada una con su propio folio temporal, para que la deduplicación de v2
+    // no las confunda) y la pantalla se actualiza en el momento. Antes la app
+    // esperaba a guardar TODAS las partes y a resincronizar antes de moverse:
+    // 5-15 s por escaneo, y si el operador tocaba de nuevo Registrar se
+    // duplicaban los escaneos contra el mismo estado viejo.
+    const base = Date.now();
     const partes = rep.parts.slice();
     if (rep.excedente > 0) partes.push({ tienda: rep.tiendaExcedente, cant: rep.excedente, excedente: true });
-    let okAlguno = false;
-    for (let i = 0; i < partes.length; i++) {
-      const p = partes[i];
-      const d = { folio, sku, tienda: p.tienda, cant: p.cant, ms: Date.now(), dev: DEV, nota: p.excedente ? 'EXCEDENTE' : '', _tmp: 'local-' + Date.now() + '-' + i };
-      const r = await push('scan', d);
-      if (r) okAlguno = true;
-    }
-    if (okAlguno) await pull(); else render();
+    partes.forEach((p, i) => {
+      PEND.push({ a: 'scan', d: { folio, sku, tienda: p.tienda, cant: p.cant, ms: base, dev: DEV, nota: p.excedente ? 'EXCEDENTE' : '', _tmp: 'local-' + base + '-' + i } });
+    });
+    savePend(); render();
     mostrarDestino('→ ' + resumen.pantalla);
+    subirEnFondo();
     $('#sku').value = ''; $('#cant').value = 1;
     if (navigator.vibrate) navigator.vibrate(60);
     $('#sku').focus();
@@ -555,10 +566,9 @@ async function registrar() {
   }
   // Discrepancia (sin reparto posible)
   const d = { folio, sku, tienda, cant, ms: Date.now(), dev: DEV, nota, _tmp: 'local-' + Date.now() };
-  const r = await push('scan', d);
-  if (!r) render();
-  else await pull();
+  PEND.push({ a: 'scan', d }); savePend(); render();
   if (nota) { bD.textContent = '⚠️ Registrado como DISCREPANCIA: el SKU ' + sku + ' no va a la tienda ' + tienda; bD.classList.remove('hide'); }
+  subirEnFondo();
   $('#sku').value = ''; $('#cant').value = 1;
   if (navigator.vibrate) navigator.vibrate(60);
   $('#sku').focus();
