@@ -388,14 +388,17 @@ function pintarRevision() {
   if (!rev.ok) { bD.textContent = rev.msg + ' — si lo registras, quedará marcado como DISCREPANCIA'; bD.classList.remove('hide'); }
   else {
     const row = D.maestro.find(r => String(r.folio) === String(f) && String(r.sku) === String(normSku(sku)) && (t === 'Todas' || String(r.tienda) === String(t)));
-    if (row) { bO.textContent = '✔ ' + esc(row.desc || '') + ' — va a la tienda ' + row.tienda; bO.classList.remove('hide'); }
-    if (t === 'Todas' && rev.tiendas && rev.tiendas.length > 1) {
-      // v3: vista previa del reparto automático por orden de lista
-      const rep = repartir(normSku(sku), f, Math.max(1, parseInt($('#cant').value, 10) || 1), 'Todas');
-      if (rep && rep.parts.length) {
-        bG.textContent = '→ ' + rep.parts.map(p => p.cant + ' pza(s) a la ' + p.tienda).join(' · ');
-        bG.classList.remove('hide');
-      }
+    // El texto verde anuncia la tienda que sigue SEGUN EL REPARTO (la que toca
+    // por orden de lista con lo ya escaneado), no siempre la primera del SKU:
+    // antes decia "328" aunque esa tienda ya estuviera completa.
+    const rep = repartir(normSku(sku), f, Math.max(1, parseInt($('#cant').value, 10) || 1), t);
+    let destinoTxt = '';
+    if (rep && rep.parts.length) destinoTxt = ' — va a la tienda ' + rep.parts[0].tienda;
+    else if (row) destinoTxt = ' — va a la tienda ' + row.tienda;
+    if (row) { bO.textContent = '✔ ' + esc(row.desc || '') + destinoTxt; bO.classList.remove('hide'); }
+    if (t === 'Todas' && rep && rep.parts.length) {
+      bG.textContent = '→ ' + rep.parts.map(p => p.cant + ' pza(s) a la ' + p.tienda).join(' · ');
+      bG.classList.remove('hide');
     }
   }
 }
