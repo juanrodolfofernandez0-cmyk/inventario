@@ -601,7 +601,7 @@ async function startScan() {
     scanner = new Html5Qrcode('reader', F ? { formatsToSupport: [F.CODE_128, F.CODE_39, F.EAN_13, F.ITF, F.UPC_A, F.UPC_E], verbose: false } : undefined);
     await scanner.start({ facingMode: 'environment' },
       { fps: 15, qrbox: { width: 320, height: 180 }, videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } },
-      (texto) => { if (escaneando) { const t = texto; stopScan(); alLeerSku(t); } },
+      (texto) => { if (escaneando) alLeerSku(texto); }, // v3.7: la camara queda abierta; cada lectura se registra sola
       () => {});
   } catch (e) {
     stopScan();
@@ -614,11 +614,20 @@ async function stopScan() {
   $('#camWrap').classList.add('hide');
   $('#camBtn').textContent = '📷 Escanear';
 }
+let ultLectura = { code: '', ms: 0 };
 function alLeerSku(texto) {
-  $('#sku').value = normCode(texto);
+  const code = normCode(texto);
+  const ahora = Date.now();
+  // La camara lee el mismo codigo muchas veces por segundo mientras la pieza
+  // esta frente a ella. Candado: el mismo codigo solo se acepta de nuevo si
+  // pasaron 2 s (el tiempo de cambiar de pieza; piezas iguales comparten
+  // codigo de barras, asi que NO se bloquea para siempre). Un codigo distinto
+  // entra de inmediato.
+  if (code === ultLectura.code && ahora - ultLectura.ms < 2000) return;
+  ultLectura = { code, ms: ahora };
+  $('#sku').value = code;
   if (navigator.vibrate) navigator.vibrate(80);
-  pintarRevision();
-  $('#regBtn').focus();
+  registrar(); // v3.7: registro automatico al escanear — el operador solo escanea (el boton Registrar queda para la captura manual)
 }
 
 // ===== Eventos e inicio =====
