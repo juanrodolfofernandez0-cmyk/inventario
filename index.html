@@ -129,11 +129,6 @@ video{width:100%;border-radius:12px;background:#000}
   <div id="lista"></div>
 </div>
 
-<div class="card" id="confCard">
-  <b>✔️ Confirmaciones (vale y ropa: no se escanean, se confirman)</b>
-  <div id="confLista"></div>
-</div>
-
 <div class="card">
   <b>📊 Resumen por tienda de este folio</b>
   <div id="resTienda"></div>
@@ -198,6 +193,7 @@ function anunciar(texto) {
 function parseMaster(crudo) {
   const codigo = String(crudo == null ? '' : crudo).replace(/\s+/g, '').toUpperCase();
   if (codigo.length < 10) return null;
+  if (!/^[A-Z]/.test(codigo)) return null; // los masters empiezan con letra (C246/M246/S246); la ropa empieza con digito
   const m = codigo.match(/(0094|0328|1342|1343)/);
   if (!m) return null;
   const tienda = String(Number(m[1])); // "0328" → "328", "0094" → "94"
@@ -301,7 +297,7 @@ function mapaEscaneado(folio) {
 function filasActuales() {
   const f = folioSel(), t = tiendaSel(), mapa = mapaEscaneado(f);
   return D.maestro
-    .filter(r => String(r.folio) === String(f) && (r.tipo || 'SKU') === 'SKU' && (t === 'Todas' || String(r.tienda) === String(t)))
+    .filter(r => String(r.folio) === String(f) && ['SKU', 'ROPA', 'VALE'].includes(r.tipo || 'SKU') && (t === 'Todas' || String(r.tienda) === String(t)))
     .map(r => {
       const escaneado = mapa.get(String(r.sku) + '|' + String(r.tienda)) || 0;
       const esperada = Number(r.esperada) || 0;
@@ -417,11 +413,12 @@ function render() {
   if (!$('#tiendaSel').dataset.set) { $('#tiendaSel').value = tGuardada; $('#tiendaSel').dataset.set = '1'; }
 
   const filas = filasActuales();
-  const completos = filas.filter(r => r.estado === 'completo' || r.estado === 'excedido').length;
-  const pzEsp = filas.reduce((a, r) => a + r.esperada, 0);
-  $('#sumRenglones').textContent = filas.length ? completos + ' / ' + filas.length : '–';
-  $('#sumPiezas').textContent = filas.length ? filas.reduce((a, r) => a + r.escaneado, 0) + ' / ' + pzEsp : '–';
-  $('#sumBar').style.width = pzEsp ? Math.min(100, Math.round(100 * filas.reduce((a, r) => a + r.escaneado, 0) / pzEsp)) + '%' : '0%';
+  const filasHdr = filas.filter(r => (r.tipo || 'SKU') === 'SKU'); // el encabezado cuenta la mercancia NUEVO; ropa y vale se ven en su renglon y en el resumen
+  const completos = filasHdr.filter(r => r.estado === 'completo' || r.estado === 'excedido').length;
+  const pzEsp = filasHdr.reduce((a, r) => a + r.esperada, 0);
+  $('#sumRenglones').textContent = filasHdr.length ? completos + ' / ' + filasHdr.length : '–';
+  $('#sumPiezas').textContent = filasHdr.length ? filasHdr.reduce((a, r) => a + r.escaneado, 0) + ' / ' + pzEsp : '–';
+  $('#sumBar').style.width = pzEsp ? Math.min(100, Math.round(100 * filasHdr.reduce((a, r) => a + r.escaneado, 0) / pzEsp)) + '%' : '0%';
   $('#sumBar').className = filas.some(r => r.estado === 'excedido') ? 'excedido' : '';
 
   const chipTxt = { pendiente: 'Pendiente', parcial: 'Parcial', completo: '✔ Completo', excedido: '⚠️ Excedido' };
@@ -465,14 +462,6 @@ function render() {
   $('#sumBultos').textContent = filasFolio.length ? bulOk + ' / ' + bulEsp : '–';
   const tRen = $('#tabRen'); if (tRen) tRen.textContent = '📋 Renglones (' + filas.length + ')';
 
-  // v3: confirmaciones (el vale y la ropa a granel se confirman, no se escanean)
-  const confRows = filasFolio.filter(r => (r.tipo || '') === 'VALE' || (r.tipo || '') === 'ROPA');
-  $('#confLista').innerHTML = confRows.length ? confRows.map(r => {
-    const escN = escDe(r), esp = Number(r.esperada) || 0, listo = escN >= esp;
-    return '<div class="confrow"><div><b>' + esc(r.sku) + '</b> <span class="mu">' + esc(r.desc || '') + '</span><div class="nums">Tienda <b>' + esc(r.tienda) + '</b> · Confirmado <b>' + escN + '</b> de <b>' + esp + '</b></div></div>' +
-      '<button data-conf="' + esc(r.folio) + '|' + esc(r.sku) + '|' + esc(r.tienda) + '|' + esc(r.tipo) + '"' + (listo ? ' disabled' : '') + '>' + (listo ? '✔ Listo' : 'Confirmar') + '</button></div>';
-  }).join('') : '<div class="mu" style="margin-top:6px">Este folio no trae vale ni ropa a granel.</div>';
-
   // v3: resumen por tienda del folio
   const tiendasFolio = [...new Set(filasFolio.map(r => String(r.tienda)))].sort();
   $('#resTienda').innerHTML = tiendasFolio.length ? tiendasFolio.map(td => {
@@ -480,8 +469,9 @@ function render() {
     const pz = rs.filter(r => (r.tipo || 'SKU') === 'SKU');
     const jb = rs.filter(r => (r.tipo || '') === 'JABA');
     const sm = rs.filter(r => (r.tipo || '') === 'SUMINISTRO');
+    const rp = rs.filter(r => (r.tipo || '') === 'ROPA');
     const sum = arr => arr.reduce((a, r) => a + escDe(r), 0) + ' / ' + arr.reduce((a, r) => a + (Number(r.esperada) || 0), 0);
-    return '<div class="nums" style="margin-top:6px">Tienda <b>' + esc(td) + '</b> · piezas ' + sum(pz) + (jb.length ? ' · jabas ' + sum(jb) : '') + (sm.length ? ' · suministros ' + sum(sm) : '') + '</div>';
+    return '<div class="nums" style="margin-top:6px">Tienda <b>' + esc(td) + '</b> · piezas ' + sum(pz) + (jb.length ? ' · jabas ' + sum(jb) : '') + (sm.length ? ' · suministros ' + sum(sm) : '') + (rp.length ? ' · ropa ' + sum(rp) : '') + '</div>';
   }).join('') : '<div class="mu" style="margin-top:6px">Sin datos.</div>';
   pintarRevision();
 }
@@ -589,18 +579,6 @@ async function deshacer() {
   await pull();
 }
 
-// v3: el vale y la ropa a granel se confirman con un toque (no se escanean).
-async function confirmarFila(folio, sku, tienda, tipo) {
-  const row = D.maestro.find(r => String(r.folio) === String(folio) && String(r.sku) === String(sku) && String(r.tienda) === String(tienda) && (r.tipo || 'SKU') === tipo);
-  if (!row) return;
-  const escN = mapaEscaneado(folio).get(String(sku) + '|' + String(tienda)) || 0;
-  const faltan = (Number(row.esperada) || 0) - escN;
-  if (faltan <= 0) { alert('Ese renglón ya está completo.'); return; }
-  if (!confirm('Confirmar ' + faltan + ' de ' + (tipo === 'VALE' ? 'el vale' : 'la ropa') + ' ' + sku + ' (tienda ' + tienda + ')?')) return;
-  const r = await push('scan', { folio, sku, tienda, cant: faltan, ms: Date.now(), dev: DEV, nota: 'CONFIRMACION', _tmp: 'local-' + Date.now() + '-conf' });
-  if (r) await pull(); else render();
-  anunciar((tipo === 'VALE' ? 'Vale confirmado' : 'Ropa confirmada') + ', tienda ' + tienda);
-}
 // ===== Cámara (html5-qrcode) =====
 // v2 (3 dic 2026): las etiquetas reales de Coppel son Code 128 (SKU de 6 dígitos)
 // y las del fabricante Code 39 — confirmado decodificando las fotos de Juan.
@@ -660,7 +638,6 @@ window.addEventListener('online', async () => { await flushPend(); await pull();
 $('#vozBtn').textContent = VOZ ? '🔊' : '🔇';
 $('#vozBtn').onclick = () => { VOZ = !VOZ; try { localStorage.setItem('inv_voz', VOZ ? '1' : '0'); } catch (e) {} $('#vozBtn').textContent = VOZ ? '🔊' : '🔇'; if (VOZ) anunciar('Voz activada'); };
 $('#lockTienda').addEventListener('change', () => { $('#tiendaSel').disabled = $('#lockTienda').checked; });
-$('#confLista').addEventListener('click', e => { const b = e.target.closest('button[data-conf]'); if (!b || b.disabled) return; const p = b.dataset.conf.split('|'); confirmarFila(p[0], p[1], p[2], p[3]); });
 // Pestañas: Escanear (operación) y Renglones (el maestro en su propia vista,
 // sin obligar a bajar por toda la pantalla) — pedido de Juan, 3 dic 2026.
 let VISTA = 'esc'; try { VISTA = localStorage.getItem('inv_vista') || 'esc'; } catch (e) {}
