@@ -138,6 +138,15 @@ let lastScanId = ''; try { lastScanId = localStorage.getItem('inv_last') || ''; 
 const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Regla de Juan (3 dic 2026): SKU de Coppel = 6 dígitos. Fuera los ceros a la
+// izquierda; a la derecha solo se quitan si NO son el sexto dígito. Misma
+// función que en el servidor, para que escaneado y maestro siempre coincidan.
+function normSku(s) {
+  s = String(s == null ? '' : s).trim();
+  while (s.length > 1 && s.charAt(0) === '0') s = s.slice(1);
+  while (s.length > 6 && s.charAt(s.length - 1) === '0') s = s.slice(0, -1);
+  return s;
+}
 const savePend = () => { try { localStorage.setItem('inv_pend', JSON.stringify(PEND)); } catch (e) {} };
 const saveCache = () => { try { localStorage.setItem('inv_cache', JSON.stringify(D)); } catch (e) {} };
 const saveLast = () => { try { localStorage.setItem('inv_last', lastScanId); } catch (e) {} };
@@ -194,7 +203,7 @@ async function pull() {
   }
   await flushPend();
   try {
-    const r = await call('get');
+    const r = await call('get', { folio: folioSel() }); // v2: el servidor filtra los escaneos al folio abierto
     if (!r.ok) throw new Error(r.error || 'error');
     D.maestro = r.maestro || [];
     D.escaneos = r.escaneos || [];
@@ -302,7 +311,7 @@ function render() {
 
 // ===== Registro de escaneos =====
 async function registrar() {
-  const sku = $('#sku').value.trim();
+  const sku = normSku($('#sku').value);
   const folio = folioSel();
   if (!folio) { alert('No hay folio elegido (¿ya se cargó el maestro?).'); return; }
   if (!sku) { alert('Falta el SKU: escanéalo o escríbelo.'); return; }
@@ -316,6 +325,16 @@ async function registrar() {
   }
   if (!rev.ok) nota = 'DISCREPANCIA';
   const cant = Math.max(1, parseInt($('#cant').value, 10) || 1);
+  // v2: si la cantidad se pasa de lo que falta del renglón, se confirma antes
+  // (un dedazo no debe inflar el conteo en silencio).
+  const rowM = D.maestro.find(r => String(r.folio) === String(folio) && String(r.sku) === String(sku) && String(r.tienda) === String(tienda));
+  if (rowM) {
+    const yaEsc = mapaEscaneado(folio).get(String(sku) + '|' + String(tienda)) || 0;
+    const faltan = (Number(rowM.esperada) || 0) - yaEsc;
+    if (faltan >= 0 && cant > faltan) {
+      if (!confirm('Vas a registrar ' + cant + ' pieza(s) pero del renglón solo faltan ' + faltan + ' (esperadas ' + rowM.esperada + ', escaneadas ' + yaEsc + '). ¿Registrar de todos modos?')) return;
+    }
+  }
   const d = { folio, sku, tienda, cant, ms: Date.now(), dev: DEV, nota, _tmp: 'local-' + Date.now() };
   const r = await push('scan', d);
   if (!r) render(); // quedó en la cola offline: se refleja al momento en la lista
@@ -340,7 +359,7 @@ async function deshacer() {
   lastScanId = ''; saveLast();
   D.escaneos = D.escaneos.filter(x => String(x.id) !== String(id));
   saveCache(); render();
-  await push('delScan', { id });
+  await push('delScan', { id, dev: DEV });
   await pull();
 }
 
@@ -375,7 +394,7 @@ async function stopScan() {
   $('#camBtn').textContent = '📷 Escanear';
 }
 function alLeerSku(texto) {
-  $('#sku').value = String(texto || '').trim();
+  $('#sku').value = normSku(texto);
   if (navigator.vibrate) navigator.vibrate(80);
   pintarRevision();
   $('#cant').focus();
@@ -383,7 +402,7 @@ function alLeerSku(texto) {
 }
 
 // ===== Eventos e inicio =====
-$('#folioSel').addEventListener('change', () => { try { localStorage.setItem('inv_folio', folioSel()); } catch (e) {} render(); });
+$('#folioSel').addEventListener('change', async () => { try { localStorage.setItem('inv_folio', folioSel()); } catch (e) {} render(); await pull(); });
 $('#tiendaSel').addEventListener('change', () => { try { localStorage.setItem('inv_tienda', tiendaSel()); } catch (e) {} render(); });
 $('#sku').addEventListener('input', pintarRevision);
 $('#sku').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#cant').focus(); } });
