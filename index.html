@@ -41,11 +41,15 @@ header .sp{flex:1}
 .renglon .nums{font-size:15px;margin-top:2px}
 #discBanner{background:#7f1d1d;border:2px solid var(--ko);color:#fff;border-radius:12px;padding:12px;margin-top:10px;font-size:16px;font-weight:700;text-align:center}
 #okBanner{background:#14532d;border:2px solid var(--ok);color:#fff;border-radius:12px;padding:10px;margin-top:10px;font-size:15px;font-weight:700;text-align:center}
+#destBanner{background:#0c4a6e;border:2px solid var(--acc);color:#fff;border-radius:12px;padding:14px;margin-top:10px;font-size:26px;font-weight:800;text-align:center;line-height:1.25}
 .qty{display:flex;gap:8px;align-items:stretch}
 .qty button{width:64px;flex:none;font-size:26px}
 .qty input{text-align:center;font-size:22px;font-weight:800}
 video{width:100%;border-radius:12px;background:#000}
 .disc-item{border:1px solid var(--ko);border-radius:10px;padding:8px 10px;margin-top:6px;background:#450a0a;font-size:14px}
+.confrow{display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid var(--bd);border-radius:12px;padding:10px;margin-top:8px;background:var(--bg)}
+.confrow button{background:var(--ok);color:#052e16;border:none;border-radius:10px;padding:10px 14px;font-size:15px;font-weight:800;cursor:pointer}
+.confrow button:disabled{opacity:.4}
 </style>
 </head>
 <body>
@@ -55,6 +59,7 @@ video{width:100%;border-radius:12px;background:#000}
     <div id="sync">Cargando…</div>
   </div>
   <div class="sp"></div>
+  <button class="iconbtn" id="vozBtn" title="Voz: anuncia el destino en cada escaneo">🔊</button>
   <button class="iconbtn" id="devBtn" title="Nombre de este dispositivo">📱</button>
   <button class="iconbtn" id="lockBtn" title="Cambiar contraseña del dispositivo">🔒</button>
   <button class="iconbtn" id="refreshBtn" title="Actualizar datos">🔄</button>
@@ -75,13 +80,16 @@ video{width:100%;border-radius:12px;background:#000}
         <option value="1342">1342</option>
         <option value="1343">1343</option>
       </select>
+      <label style="margin-top:6px"><input type="checkbox" id="lockTienda" style="width:auto"> 🔒 Bloquear tienda</label>
     </div>
   </div>
   <div class="resumen" style="margin-top:10px">
     <div><b id="sumRenglones">–</b><span class="mu">renglones completos</span></div>
     <div><b id="sumPiezas">–</b><span class="mu">piezas esc. / esperadas</span></div>
+    <div><b id="sumBultos">–</b><span class="mu">bultos del folio</span></div>
   </div>
   <div class="bar"><i id="sumBar" style="width:0%"></i></div>
+  <div class="mu" id="sumJabas" style="margin-top:6px"></div>
 </div>
 
 <div class="card">
@@ -94,6 +102,7 @@ video{width:100%;border-radius:12px;background:#000}
     <label>SKU (código de barras o captura manual)</label>
     <input type="text" id="sku" inputmode="text" autocomplete="off" placeholder="Escanea o escribe el SKU">
   </div>
+  <div id="destBanner" class="hide"></div>
   <div id="discBanner" class="hide"></div>
   <div id="okBanner" class="hide"></div>
   <div style="margin-top:10px">
@@ -113,6 +122,16 @@ video{width:100%;border-radius:12px;background:#000}
   <div id="lista"></div>
 </div>
 
+<div class="card" id="confCard">
+  <b>✔️ Confirmaciones (vale y ropa: no se escanean, se confirman)</b>
+  <div id="confLista"></div>
+</div>
+
+<div class="card">
+  <b>📊 Resumen por tienda de este folio</b>
+  <div id="resTienda"></div>
+</div>
+
 <div class="card" id="discCard">
   <b>⚠️ Discrepancias de este folio</b>
   <div id="discLista"></div>
@@ -123,7 +142,7 @@ video{width:100%;border-radius:12px;background:#000}
 'use strict';
 // ===== Configuración =====
 // API: pega aquí la URL /exec del Web App de Apps Script DESPUÉS de desplegar Codigo.gs.
-const API = 'https://script.google.com/macros/s/AKfycbzl4BaSf-PDtTmoBbPOT3-FrkF_CYWgTuMbSNJupnCiOSiiBYK0__Jl3o3gwGW2I7e2/exec';
+const API = '';
 const KEY = 'Inv-2026-xK9'; // debe ser IGUAL a KEY en Codigo.gs. La CONTRASEÑA no va en este archivo.
 
 // ===== Estado y persistencia local =====
@@ -141,12 +160,50 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 // Regla de Juan (3 dic 2026): SKU de Coppel = 6 dígitos. Fuera los ceros a la
 // izquierda; a la derecha solo se quitan si NO son el sexto dígito. Misma
 // función que en el servidor, para que escaneado y maestro siempre coincidan.
+// v3: la regla solo aplica a códigos numéricos cortos (hasta 7 dígitos); los
+// códigos largos (ropa) y los master de jaba (con letra) van intactos.
 function normSku(s) {
   s = String(s == null ? '' : s).trim();
+  if (!/^\d+$/.test(s) || s.length > 7) return s;
   while (s.length > 1 && s.charAt(0) === '0') s = s.slice(1);
   while (s.length > 6 && s.charAt(s.length - 1) === '0') s = s.slice(0, -1);
   return s;
 }
+// v3 — Voz: la app anuncia en voz alta el destino de cada escaneo (Regla 1
+// de Juan: "la app debe decirlo en automático y en voz alta"). Con el botón
+// 🔊 del encabezado se silencia; el ajuste queda guardado en este equipo.
+let VOZ = true; try { VOZ = localStorage.getItem('inv_voz') !== '0'; } catch (e) {}
+function anunciar(texto) {
+  if (!VOZ || !texto) return;
+  try {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(texto);
+    u.lang = 'es-MX'; u.rate = 1.05;
+    window.speechSynthesis.speak(u);
+  } catch (e) {}
+}
+// v3 — Regla 3: el código master de cada jaba trae código de barras en su
+// etiqueta y se lee con el escáner. El propio código trae la tienda
+// (ej. "C246 032825112026001" → tienda 328; "S246 1342…" → 1342). Los
+// espacios del código impreso se ignoran, porque la etiqueta puede
+// codificarlo sin espacios. Devuelve {codigo, tienda} o null.
+function parseMaster(crudo) {
+  const codigo = String(crudo == null ? '' : crudo).replace(/\s+/g, '').toUpperCase();
+  if (codigo.length < 10) return null;
+  const m = codigo.match(/(0094|0328|1342|1343)/);
+  if (!m) return null;
+  const tienda = String(Number(m[1])); // "0328" → "328", "0094" → "94"
+  return { codigo, tienda };
+}
+// v3: la regla de los ceros solo aplica a códigos cortos (hasta 7 caracteres);
+// los largos (ropa de 16 dígitos, masters de jaba/suministro) van tal cual.
+function normCode(s) {
+  s = String(s == null ? '' : s).trim().replace(/\s+/g, ' ');
+  if (s.replace(/ /g, '').length <= 7) return normSku(s);
+  return s;
+}
+const sinEsp = s => String(s == null ? '' : s).replace(/\s+/g, '');
 const savePend = () => { try { localStorage.setItem('inv_pend', JSON.stringify(PEND)); } catch (e) {} };
 const saveCache = () => { try { localStorage.setItem('inv_cache', JSON.stringify(D)); } catch (e) {} };
 const saveLast = () => { try { localStorage.setItem('inv_last', lastScanId); } catch (e) {} };
@@ -222,7 +279,7 @@ const folioSel = () => $('#folioSel').value || '';
 const tiendaSel = () => $('#tiendaSel').value || 'Todas';
 // Escaneos visibles = los del servidor + los que aún están en la cola offline de este equipo.
 function escaneosVisibles() {
-  const pend = PEND.filter(p => p.a === 'scan').map(p => ({ id: p.d._tmp, folio: p.d.folio, sku: p.d.sku, tienda: p.d.tienda, cant: p.d.cant, ms: p.d.ms, pend: true }));
+  const pend = PEND.filter(p => p.a === 'scan').map(p => ({ id: p.d._tmp, folio: p.d.folio, sku: p.d.sku, tienda: p.d.tienda, cant: p.d.cant, ms: p.d.ms, nota: p.d.nota || '', pend: true }));
   return D.escaneos.concat(pend);
 }
 function mapaEscaneado(folio) {
@@ -237,7 +294,7 @@ function mapaEscaneado(folio) {
 function filasActuales() {
   const f = folioSel(), t = tiendaSel(), mapa = mapaEscaneado(f);
   return D.maestro
-    .filter(r => String(r.folio) === String(f) && (t === 'Todas' || String(r.tienda) === String(t)))
+    .filter(r => String(r.folio) === String(f) && (r.tipo || 'SKU') === 'SKU' && (t === 'Todas' || String(r.tienda) === String(t)))
     .map(r => {
       const escaneado = mapa.get(String(r.sku) + '|' + String(r.tienda)) || 0;
       const esperada = Number(r.esperada) || 0;
@@ -255,16 +312,88 @@ function revisarSku(sku, folio, tienda) {
   }
   return { ok: true, msg: '', tiendas: [...new Set(delFolio.map(r => String(r.tienda)))] };
 }
+// v3 — Regla 1: prioridad por orden de lista en SKUs multi-destino. La app
+// asigna cada escaneo a la PRIMERA tienda del maestro (para este folio y SKU)
+// que aún tenga piezas pendientes, hasta completarla, y luego sigue con la
+// siguiente. Ejemplo de Juan: 113788 → 328:4, 1342:5, 94:2 ⇒ escaneos 1–4 a
+// la 328, 5–9 a la 1342, 10–11 a la 94; el 12º ya es excedente.
+// Si el operador trae una tienda seleccionada a propósito (trabajando una
+// jaula), esa selección manda sobre la prioridad automática.
+// Devuelve {parts:[{tienda,cant}], excedente, tiendaExcedente} o null si el
+// SKU no está en el maestro de este folio.
+function repartir(sku, folio, cant, tiendaFija) {
+  const rows = D.maestro.filter(r => String(r.folio) === String(folio) && String(r.sku) === String(sku));
+  if (!rows.length) return null;
+  const mapa = mapaEscaneado(folio);
+  const faltaDe = row => Math.max(0, (Number(row.esperada) || 0) - (mapa.get(String(sku) + '|' + String(row.tienda)) || 0));
+  if (tiendaFija && tiendaFija !== 'Todas') {
+    const row = rows.find(r => String(r.tienda) === String(tiendaFija));
+    if (!row) return null;
+    const toma = Math.min(cant, faltaDe(row));
+    return { parts: toma > 0 ? [{ tienda: String(tiendaFija), cant: toma }] : [], excedente: cant - toma, tiendaExcedente: String(tiendaFija) };
+  }
+  const parts = [];
+  let rest = cant;
+  for (const row of rows) {
+    if (rest <= 0) break;
+    const toma = Math.min(rest, faltaDe(row));
+    if (toma > 0) { parts.push({ tienda: String(row.tienda), cant: toma }); rest -= toma; }
+  }
+  return { parts, excedente: rest, tiendaExcedente: rows.length ? String(rows[rows.length - 1].tienda) : '' };
+}
+// v3 — Texto que se anuncia en voz alta y se muestra en grande tras cada
+// escaneo: a qué tienda fue cada parte y qué tienda sigue. Si una tienda se
+// completó con este escaneo y queda otra pendiente, se anuncia el cambio.
+function resumenReparto(sku, folio, rep) {
+  const rows = D.maestro.filter(r => String(r.folio) === String(folio) && String(r.sku) === String(sku));
+  const mapa = mapaEscaneado(folio);
+  const post = new Map(mapa);
+  rep.parts.forEach(p => post.set(String(sku) + '|' + String(p.tienda), (post.get(String(sku) + '|' + String(p.tienda)) || 0) + p.cant));
+  const vozPartes = rep.parts.map(p => p.cant + ' a la ' + p.tienda).join(' y ');
+  let voz = vozPartes ? '¡A la ' + rep.parts.map(p => p.tienda).join(' y a la ') + '!' : '';
+  if (rep.parts.length > 1) voz = '¡' + vozPartes + '!';
+  const pantalla = rep.parts.map(p => p.cant + ' pza(s) → tienda ' + p.tienda).join(' · ');
+  let cambio = '';
+  for (const p of rep.parts) {
+    const row = rows.find(r => String(r.tienda) === String(p.tienda));
+    if (!row) continue;
+    const ya = mapa.get(String(sku) + '|' + String(p.tienda)) || 0;
+    if (ya + p.cant >= (Number(row.esperada) || 0)) {
+      const siguiente = rows.find(r2 => (post.get(String(sku) + '|' + String(r2.tienda)) || 0) < (Number(r2.esperada) || 0));
+      if (siguiente) cambio = 'Tienda ' + p.tienda + ' completa, sigue la ' + siguiente.tienda;
+    }
+  }
+  if (rep.excedente > 0) {
+    voz += (voz ? ' ' : '') + 'Excedente: ' + rep.excedente + ' pieza(s) de más.';
+  } else if (cambio) {
+    voz += ' ' + cambio + '.';
+  }
+  return { voz, pantalla: pantalla + (rep.excedente > 0 ? ' · ⚠️ ' + rep.excedente + ' excedente' : '') + (cambio ? ' · ' + cambio : '') };
+}
 function pintarRevision() {
-  const sku = $('#sku').value.trim(), f = folioSel(), t = tiendaSel();
-  const bD = $('#discBanner'), bO = $('#okBanner');
-  bD.classList.add('hide'); bO.classList.add('hide');
+  const sku = normCode($('#sku').value), f = folioSel(), t = tiendaSel();
+  const bD = $('#discBanner'), bO = $('#okBanner'), bG = $('#destBanner');
+  bD.classList.add('hide'); bO.classList.add('hide'); bG.classList.add('hide');
   if (!sku || !f) return;
-  const rev = revisarSku(sku, f, t);
+  const master = parseMaster(sku); // v3: jaba por su master — el código trae la tienda
+  if (master) {
+    bO.textContent = '📦 Jaba master — va a la tienda ' + master.tienda;
+    bO.classList.remove('hide');
+    return;
+  }
+  const rev = revisarSku(normSku(sku), f, t);
   if (!rev.ok) { bD.textContent = rev.msg + ' — si lo registras, quedará marcado como DISCREPANCIA'; bD.classList.remove('hide'); }
   else {
-    const row = D.maestro.find(r => String(r.folio) === String(f) && String(r.sku) === String(sku) && (t === 'Todas' || String(r.tienda) === String(t)));
+    const row = D.maestro.find(r => String(r.folio) === String(f) && String(r.sku) === String(normSku(sku)) && (t === 'Todas' || String(r.tienda) === String(t)));
     if (row) { bO.textContent = '✔ ' + esc(row.desc || '') + ' — va a la tienda ' + row.tienda; bO.classList.remove('hide'); }
+    if (t === 'Todas' && rev.tiendas && rev.tiendas.length > 1) {
+      // v3: vista previa del reparto automático por orden de lista
+      const rep = repartir(normSku(sku), f, Math.max(1, parseInt($('#cant').value, 10) || 1), 'Todas');
+      if (rep && rep.parts.length) {
+        bG.textContent = '→ ' + rep.parts.map(p => p.cant + ' pza(s) a la ' + p.tienda).join(' · ');
+        bG.classList.remove('hide');
+      }
+    }
   }
 }
 
@@ -299,47 +428,136 @@ function render() {
       '</div>';
   }).join('') : '<div class="mu" style="margin-top:8px">Sin renglones para este folio y tienda.</div>';
 
-  // Discrepancias del folio: escaneos cuyo SKU no va a esa tienda (o no está en el folio)
+  // v3: jabas escaneadas por su master en este folio (no son discrepancias)
   const f = folioSel();
+  const jabas = escaneosVisibles().filter(s => String(s.folio) === String(f) && s.nota === 'JABA-MASTER').reduce((a, s) => a + (Number(s.cant) || 0), 0);
+  $('#sumJabas').textContent = jabas ? '📦 Jabas escaneadas por master: ' + jabas : '';
+
+  // Discrepancias del folio: escaneos cuyo SKU no va a esa tienda (o no está en el folio)
   const claves = new Set(D.maestro.filter(r => String(r.folio) === String(f)).map(r => String(r.sku) + '|' + String(r.tienda)));
-  const discs = escaneosVisibles().filter(s => String(s.folio) === String(f) && !claves.has(String(s.sku) + '|' + String(s.tienda)));
+  const discs = escaneosVisibles().filter(s => String(s.folio) === String(f) && s.nota !== 'JABA-MASTER' && !claves.has(String(s.sku) + '|' + String(s.tienda)));
   $('#discLista').innerHTML = discs.length ? discs.map(s =>
     '<div class="disc-item">⚠️ <b>' + esc(s.sku) + '</b> · tienda registrada: <b>' + esc(s.tienda) + '</b> · ' + s.cant + ' pza(s)' + (s.pend ? ' · ⏳ por subir' : '') + '</div>'
   ).join('') : '<div class="mu" style="margin-top:6px">Sin discrepancias. ✔</div>';
+
+  // v3: bultos del folio = piezas SKU + vale + jabas + suministros (la ropa va
+  // DENTRO de las jabas y no suma como bulto: 218 + 1 + 20 + 4 = 243).
+  const tF = tiendaSel();
+  const filasFolio = D.maestro.filter(r => String(r.folio) === String(f) && (tF === 'Todas' || String(r.tienda) === String(tF)));
+  const mapaF = mapaEscaneado(f);
+  const escDe = r => {
+    if ((r.tipo || '') === 'JABA' || (r.tipo || '') === 'SUMINISTRO') {
+      // los masters se escanean sin espacios (parseMaster): se cruza sin espacios
+      return escaneosVisibles().filter(x => String(x.folio) === String(f) && String(x.tienda) === String(r.tienda) && sinEsp(x.sku) === sinEsp(r.sku)).reduce((a, x) => a + (Number(x.cant) || 0), 0);
+    }
+    return mapaF.get(String(r.sku) + '|' + String(r.tienda)) || 0;
+  };
+  const bulRows = filasFolio.filter(r => ['SKU', 'VALE', 'JABA', 'SUMINISTRO'].includes(r.tipo || 'SKU'));
+  const bulEsp = bulRows.reduce((a, r) => a + (Number(r.esperada) || 0), 0);
+  const bulOk = bulRows.reduce((a, r) => a + Math.min(escDe(r), Number(r.esperada) || 0), 0);
+  $('#sumBultos').textContent = filasFolio.length ? bulOk + ' / ' + bulEsp : '–';
+
+  // v3: confirmaciones (el vale y la ropa a granel se confirman, no se escanean)
+  const confRows = filasFolio.filter(r => (r.tipo || '') === 'VALE' || (r.tipo || '') === 'ROPA');
+  $('#confLista').innerHTML = confRows.length ? confRows.map(r => {
+    const escN = escDe(r), esp = Number(r.esperada) || 0, listo = escN >= esp;
+    return '<div class="confrow"><div><b>' + esc(r.sku) + '</b> <span class="mu">' + esc(r.desc || '') + '</span><div class="nums">Tienda <b>' + esc(r.tienda) + '</b> · Confirmado <b>' + escN + '</b> de <b>' + esp + '</b></div></div>' +
+      '<button data-conf="' + esc(r.folio) + '|' + esc(r.sku) + '|' + esc(r.tienda) + '|' + esc(r.tipo) + '"' + (listo ? ' disabled' : '') + '>' + (listo ? '✔ Listo' : 'Confirmar') + '</button></div>';
+  }).join('') : '<div class="mu" style="margin-top:6px">Este folio no trae vale ni ropa a granel.</div>';
+
+  // v3: resumen por tienda del folio
+  const tiendasFolio = [...new Set(filasFolio.map(r => String(r.tienda)))].sort();
+  $('#resTienda').innerHTML = tiendasFolio.length ? tiendasFolio.map(td => {
+    const rs = filasFolio.filter(r => String(r.tienda) === td);
+    const pz = rs.filter(r => (r.tipo || 'SKU') === 'SKU');
+    const jb = rs.filter(r => (r.tipo || '') === 'JABA');
+    const sm = rs.filter(r => (r.tipo || '') === 'SUMINISTRO');
+    const sum = arr => arr.reduce((a, r) => a + escDe(r), 0) + ' / ' + arr.reduce((a, r) => a + (Number(r.esperada) || 0), 0);
+    return '<div class="nums" style="margin-top:6px">Tienda <b>' + esc(td) + '</b> · piezas ' + sum(pz) + (jb.length ? ' · jabas ' + sum(jb) : '') + (sm.length ? ' · suministros ' + sum(sm) : '') + '</div>';
+  }).join('') : '<div class="mu" style="margin-top:6px">Sin datos.</div>';
   pintarRevision();
 }
 
 // ===== Registro de escaneos =====
+// v3 (3 dic 2026, reglas dictadas por Juan):
+// Regla 3 — una jaba se registra por su código master: el código trae la
+//   tienda, se anuncia en voz alta y se cuenta en el total de jabas, sin
+//   marcarse como discrepancia.
+// Regla 1 — un SKU multi-destino se reparte solo, en orden de lista del
+//   maestro de ESTE folio, hasta completar cada tienda; lo que sobra es
+//   excedente y se confirma antes de registrar.
+// Regla 2 — el operador solo escanea (y confirma la cantidad cuando manda
+//   más de una pieza): la app asigna, anuncia y muestra el destino.
 async function registrar() {
-  const sku = normSku($('#sku').value);
+  const crudo = $('#sku').value.trim();
   const folio = folioSel();
   if (!folio) { alert('No hay folio elegido (¿ya se cargó el maestro?).'); return; }
-  if (!sku) { alert('Falta el SKU: escanéalo o escríbelo.'); return; }
-  let tienda = tiendaSel();
-  const rev = revisarSku(sku, folio, tienda);
-  let nota = '';
-  if (tienda === 'Todas') {
-    if (rev.ok && rev.tiendas && rev.tiendas.length === 1) tienda = rev.tiendas[0]; // va a una sola tienda: se asigna sola
-    else if (rev.ok) { alert('Ese SKU va a varias tiendas (' + rev.tiendas.join(', ') + '). Elige la tienda destino antes de registrar.'); return; }
-    else { alert('Ese SKU no está en el maestro y no hay tienda destino elegida. Elige la tienda para registrarlo como discrepancia.'); return; }
-  }
-  if (!rev.ok) nota = 'DISCREPANCIA';
+  if (!crudo) { alert('Falta el SKU: escanéalo o escríbelo.'); return; }
   const cant = Math.max(1, parseInt($('#cant').value, 10) || 1);
-  // v2: si la cantidad se pasa de lo que falta del renglón, se confirma antes
-  // (un dedazo no debe inflar el conteo en silencio).
-  const rowM = D.maestro.find(r => String(r.folio) === String(folio) && String(r.sku) === String(sku) && String(r.tienda) === String(tienda));
-  if (rowM) {
-    const yaEsc = mapaEscaneado(folio).get(String(sku) + '|' + String(tienda)) || 0;
-    const faltan = (Number(rowM.esperada) || 0) - yaEsc;
-    if (faltan >= 0 && cant > faltan) {
-      if (!confirm('Vas a registrar ' + cant + ' pieza(s) pero del renglón solo faltan ' + faltan + ' (esperadas ' + rowM.esperada + ', escaneadas ' + yaEsc + '). ¿Registrar de todos modos?')) return;
-    }
+  const bD = $('#discBanner'), bG = $('#destBanner');
+  const mostrarDestino = texto => { bG.textContent = texto; bG.classList.remove('hide'); };
+
+  // --- Jaba por master (Regla 3) ---
+  const master = parseMaster(crudo);
+  if (master) {
+    const d = { folio, sku: master.codigo, tienda: master.tienda, cant, ms: Date.now(), dev: DEV, nota: 'JABA-MASTER', _tmp: 'local-' + Date.now() + '-jaba' };
+    const r = await push('scan', d);
+    if (r) await pull(); else render();
+    mostrarDestino('📦 Jaba → tienda ' + master.tienda);
+    anunciar('¡Jaba a la ' + master.tienda + '!');
+    $('#sku').value = ''; $('#cant').value = 1;
+    if (navigator.vibrate) navigator.vibrate(60);
+    $('#sku').focus();
+    return;
   }
+
+  // --- SKU normal (Reglas 1 y 2) ---
+  const sku = normSku(crudo);
+  const tienda = tiendaSel();
+  const rev = revisarSku(sku, folio, tienda);
+  let rep = null, nota = '';
+  if (rev.ok) {
+    rep = repartir(sku, folio, cant, tienda);
+    if (!rep) { alert('Ese SKU no está en el maestro de este folio.'); return; }
+  } else {
+    // No está en el maestro (o no va a la tienda elegida): discrepancia,
+    // como en v2 — pero solo si hay tienda elegida para registrarla.
+    if (tienda === 'Todas') { alert('Ese SKU no está en el maestro y no hay tienda destino elegida. Elige la tienda para registrarlo como discrepancia.'); return; }
+    nota = 'DISCREPANCIA';
+  }
+  if (rep) {
+    // v3: la confirmación solo salta si hay excedente (lo que sobra después
+    // de llenar todas las tiendas de la lista). Repartir entre tiendas ya
+    // no pide confirmación: es lo que Juan pidió que haga el sistema solo.
+    if (rep.excedente > 0) {
+      if (!confirm('De las ' + cant + ' pieza(s), ' + rep.excedente + ' sobra(n): ya se completan todas las tiendas de la lista (' + rep.parts.map(p => p.tienda + ': ' + p.cant).join(', ') + '). ¿Registrar de todos modos como excedente?')) return;
+    }
+    const resumen = resumenReparto(sku, folio, rep);
+    // Un registro por cada parte del reparto (cada uno con su propio folio
+    // temporal, para que la deduplicación de v2 no los confunda).
+    const partes = rep.parts.slice();
+    if (rep.excedente > 0) partes.push({ tienda: rep.tiendaExcedente, cant: rep.excedente, excedente: true });
+    let okAlguno = false;
+    for (let i = 0; i < partes.length; i++) {
+      const p = partes[i];
+      const d = { folio, sku, tienda: p.tienda, cant: p.cant, ms: Date.now(), dev: DEV, nota: p.excedente ? 'EXCEDENTE' : '', _tmp: 'local-' + Date.now() + '-' + i };
+      const r = await push('scan', d);
+      if (r) okAlguno = true;
+    }
+    if (okAlguno) await pull(); else render();
+    mostrarDestino('→ ' + resumen.pantalla);
+    anunciar(resumen.voz);
+    $('#sku').value = ''; $('#cant').value = 1;
+    if (navigator.vibrate) navigator.vibrate(60);
+    $('#sku').focus();
+    return;
+  }
+  // Discrepancia (sin reparto posible)
   const d = { folio, sku, tienda, cant, ms: Date.now(), dev: DEV, nota, _tmp: 'local-' + Date.now() };
   const r = await push('scan', d);
-  if (!r) render(); // quedó en la cola offline: se refleja al momento en la lista
+  if (!r) render();
   else await pull();
-  if (nota) { $('#discBanner').textContent = '⚠️ Registrado como DISCREPANCIA: el SKU ' + sku + ' no va a la tienda ' + tienda; $('#discBanner').classList.remove('hide'); }
+  if (nota) { bD.textContent = '⚠️ Registrado como DISCREPANCIA: el SKU ' + sku + ' no va a la tienda ' + tienda; bD.classList.remove('hide'); }
   $('#sku').value = ''; $('#cant').value = 1;
   if (navigator.vibrate) navigator.vibrate(60);
   $('#sku').focus();
@@ -363,6 +581,18 @@ async function deshacer() {
   await pull();
 }
 
+// v3: el vale y la ropa a granel se confirman con un toque (no se escanean).
+async function confirmarFila(folio, sku, tienda, tipo) {
+  const row = D.maestro.find(r => String(r.folio) === String(folio) && String(r.sku) === String(sku) && String(r.tienda) === String(tienda) && (r.tipo || 'SKU') === tipo);
+  if (!row) return;
+  const escN = mapaEscaneado(folio).get(String(sku) + '|' + String(tienda)) || 0;
+  const faltan = (Number(row.esperada) || 0) - escN;
+  if (faltan <= 0) { alert('Ese renglón ya está completo.'); return; }
+  if (!confirm('Confirmar ' + faltan + ' de ' + (tipo === 'VALE' ? 'el vale' : 'la ropa') + ' ' + sku + ' (tienda ' + tienda + ')?')) return;
+  const r = await push('scan', { folio, sku, tienda, cant: faltan, ms: Date.now(), dev: DEV, nota: 'CONFIRMACION', _tmp: 'local-' + Date.now() + '-conf' });
+  if (r) await pull(); else render();
+  anunciar((tipo === 'VALE' ? 'Vale confirmado' : 'Ropa confirmada') + ', tienda ' + tienda);
+}
 // ===== Cámara (html5-qrcode) =====
 // v2 (3 dic 2026): las etiquetas reales de Coppel son Code 128 (SKU de 6 dígitos)
 // y las del fabricante Code 39 — confirmado decodificando las fotos de Juan.
@@ -394,7 +624,7 @@ async function stopScan() {
   $('#camBtn').textContent = '📷 Escanear';
 }
 function alLeerSku(texto) {
-  $('#sku').value = normSku(texto);
+  $('#sku').value = normCode(texto);
   if (navigator.vibrate) navigator.vibrate(80);
   pintarRevision();
   $('#cant').focus();
@@ -419,6 +649,10 @@ $('#devBtn').onclick = () => {
   if (n && n.trim()) { DEV = n.trim(); try { localStorage.setItem('inv_dev', DEV); } catch (e) {} alert('Dispositivo: ' + DEV); }
 };
 window.addEventListener('online', async () => { await flushPend(); await pull(); });
+$('#vozBtn').textContent = VOZ ? '🔊' : '🔇';
+$('#vozBtn').onclick = () => { VOZ = !VOZ; try { localStorage.setItem('inv_voz', VOZ ? '1' : '0'); } catch (e) {} $('#vozBtn').textContent = VOZ ? '🔊' : '🔇'; if (VOZ) anunciar('Voz activada'); };
+$('#lockTienda').addEventListener('change', () => { $('#tiendaSel').disabled = $('#lockTienda').checked; });
+$('#confLista').addEventListener('click', e => { const b = e.target.closest('button[data-conf]'); if (!b || b.disabled) return; const p = b.dataset.conf.split('|'); confirmarFila(p[0], p[1], p[2], p[3]); });
 $('#devBtn').textContent = '📱';
 pull();
 
