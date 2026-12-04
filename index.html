@@ -94,11 +94,15 @@ body.en-lobby .tabs,body.en-lobby .card{display:none}
     <label style="margin-top:8px">Lista (una fila por renglón: SKU, descripción, tienda o jaula, cantidad y tipo si aplica)</label>
     <textarea id="loadTxt" placeholder="664847&#9;Lavadora Mabe&#9;328&#9;2&#9;SKU"></textarea>
     <div class="row" style="margin-top:8px">
-      <button class="btn s" id="loadFileBtn" type="button">📄 Elegir archivo CSV</button>
-      <input type="file" id="loadFile" accept=".csv,.txt,.tsv" class="hide">
+      <button class="btn s" id="loadFileBtn" type="button">📄 Elegir archivo (Excel o CSV)</button>
+      <input type="file" id="loadFile" accept=".xlsx,.xls,.csv,.txt,.tsv" class="hide">
       <button class="btn" id="loadGo" type="button">⬆️ Cargar folio</button>
     </div>
-    <div class="mu" id="loadMsg" style="margin-top:8px">Puedes copiar las columnas desde tu hoja de cálculo y pegarlas aquí. Columnas: SKU · descripción · tienda/jaula · cantidad · tipo (SKU, ROPA, JABA, SUMINISTRO o VALE; si no viene, se toma como SKU).</div>
+    <div class="row" style="margin-top:8px">
+      <input type="text" id="loadLink" placeholder="…o pega aquí el enlace de Google Sheets">
+      <button class="btn s" id="loadLinkBtn" type="button">🔗 Traer de Sheets</button>
+    </div>
+    <div class="mu" id="loadMsg" style="margin-top:8px">Tres formas de subir la lista: el enlace de Google Sheets (la hoja debe estar compartida como «cualquier persona con el enlace»), el archivo Excel o CSV, o pegar las columnas. Columnas: SKU · descripción · tienda/jaula · cantidad · tipo (SKU, ROPA, JABA, SUMINISTRO o VALE; si no viene, se toma como SKU).</div>
   </div>
 </div>
 <div class="tabs">
@@ -183,6 +187,7 @@ body.en-lobby .tabs,body.en-lobby .card{display:none}
 </div>
 
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
 'use strict';
 // ===== Configuración =====
@@ -965,7 +970,77 @@ async function cargarFolioNuevo() {
 }
 $('#areaLoad').onclick = () => { const w = $('#loadWrap'); w.style.display = w.style.display === 'block' ? 'none' : 'block'; };
 $('#loadFileBtn').onclick = () => $('#loadFile').click();
-$('#loadFile').addEventListener('change', () => { const f = $('#loadFile').files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => { $('#loadTxt').value = String(rd.result || ''); $('#loadMsg').textContent = 'Archivo leído: ' + f.name + ' — revisa la lista y toca Cargar folio.'; }; rd.readAsText(f); });
+// v5.4 (respaldo para el equipo, pedido de Juan): ademas de pegar, se puede
+// subir el Excel tal cual o traer la lista desde un Google Sheets con enlace.
+// Todo cae en la misma lista de texto y de ahi al parser de siempre.
+function filasDesdeArreglos(arrs) {
+  const norm = x => String(x == null ? '' : x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  let hi = -1, map = null;
+  for (let i = 0; i < Math.min(3, arrs.length); i++) {
+    const cells = (arrs[i] || []).map(norm);
+    const m = { sku: cells.findIndex(c => /sku|codigo|articulo/.test(c)), desc: cells.findIndex(c => /desc|producto|nombre/.test(c)), tienda: cells.findIndex(c => /tienda|destino|jaula/.test(c)), cant: cells.findIndex(c => /cant|esperada|pieza|pzas/.test(c)), tipo: cells.findIndex(c => /^tipo/.test(c)) };
+    if (m.sku >= 0 && m.tienda >= 0 && m.cant >= 0) { hi = i; map = m; break; }
+    if (hi < 0 && cells.some(c => /sku|codigo|articulo|tienda|destino|jaula|cant|esperada/.test(c))) { hi = i; map = { sku: 0, desc: 1, tienda: 2, cant: 3, tipo: 4 }; }
+  }
+  const M = map || { sku: 0, desc: 1, tienda: 2, cant: 3, tipo: 4 };
+  const start = hi >= 0 ? hi + 1 : 0;
+  const out = [];
+  for (let i = start; i < arrs.length; i++) {
+    const r = arrs[i] || [];
+    const g = k => (M[k] >= 0 && r[M[k]] != null) ? String(r[M[k]]).trim() : '';
+    if (!g('sku') || !g('tienda')) continue;
+    out.push([g('sku'), g('desc'), g('tienda'), g('cant'), g('tipo')].join('\t'));
+  }
+  return out.join('\n');
+}
+function extraerIdSheets(txt) {
+  const m = /spreadsheets\/d\/([a-zA-Z0-9-_]+)/.exec(String(txt || ''));
+  if (m) return m[1];
+  const limpio = String(txt || '').trim();
+  return /^[a-zA-Z0-9-_]{20,}$/.test(limpio) ? limpio : '';
+}
+async function traerDeSheets() {
+  const msg = $('#loadMsg');
+  const id = extraerIdSheets($('#loadLink').value);
+  if (!id) { msg.textContent = '⚠️ Ese enlace no parece de Google Sheets. Pega el enlace completo de la hoja.'; return; }
+  msg.textContent = 'Trayendo la hoja…';
+  try {
+    const r = await fetch('https://docs.google.com/spreadsheets/d/' + id + '/gviz/tq?tqx=out:json&headers=1');
+    const t = await r.text();
+    const j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
+    const cols = (j.table.cols || []).map(c => c.label || '');
+    const rows = (j.table.rows || []).map(fila => (fila.c || []).map(c => c ? (c.f != null ? c.f : (c.v != null ? c.v : '')) : ''));
+    const txt = filasDesdeArreglos([cols].concat(rows));
+    if (!txt) { msg.textContent = '⚠️ La hoja llegó vacía o sin columnas reconocibles (SKU, tienda, cantidad).'; return; }
+    $('#loadTxt').value = txt;
+    msg.textContent = '✔ Hoja traída: ' + txt.split('\n').length + ' renglones listos en la lista. Revisa y toca Cargar folio.';
+  } catch (e) {
+    msg.textContent = '⚠️ No pude leer esa hoja. Casi seguro no está compartida: ábrela en Sheets → Compartir → «Cualquier persona con el enlace», o descárgala como Excel y súbela con el botón de archivo.';
+  }
+}
+$('#loadLinkBtn').onclick = traerDeSheets;
+$('#loadFile').addEventListener('change', () => {
+  const f = $('#loadFile').files[0]; if (!f) return;
+  const msg = $('#loadMsg');
+  if (/\.(xlsx|xls)$/i.test(f.name)) {
+    if (!window.XLSX) { msg.textContent = '⚠️ El lector de Excel no cargó (¿sin internet en este equipo?). Descarga la hoja como CSV y súbela así.'; return; }
+    const rd = new FileReader();
+    rd.onload = () => {
+      try {
+        const wb = XLSX.read(new Uint8Array(rd.result), { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const arrs = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true });
+        const txt = filasDesdeArreglos(arrs);
+        if (!txt) { msg.textContent = '⚠️ El Excel no trajo renglones reconocibles (SKU, tienda, cantidad).'; return; }
+        $('#loadTxt').value = txt;
+        msg.textContent = '✔ Excel leído (' + f.name + '): ' + txt.split('\n').length + ' renglones en la lista. Revisa y toca Cargar folio.';
+      } catch (e) { msg.textContent = '⚠️ No pude leer ese Excel. Guárdalo como .xlsx o CSV e intenta de nuevo.'; }
+    };
+    rd.readAsArrayBuffer(f);
+    return;
+  }
+  const rd = new FileReader(); rd.onload = () => { $('#loadTxt').value = String(rd.result || ''); msg.textContent = 'Archivo leído: ' + f.name + ' — revisa la lista y toca Cargar folio.'; }; rd.readAsText(f);
+});
 $('#loadGo').onclick = cargarFolioNuevo;
 $('#areaRec').onclick = () => entrarArea('REC');
 $('#areaTda').onclick = () => entrarArea('TDA');
