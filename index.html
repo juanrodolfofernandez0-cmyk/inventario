@@ -524,7 +524,16 @@ async function registrar() {
   } else {
     // No está en el maestro (o no va a la tienda elegida): discrepancia,
     // como en v2 — pero solo si hay tienda elegida para registrarla.
-    if (tienda === 'Todas') { alert('Ese SKU no está en el maestro y no hay tienda destino elegida. Elige la tienda para registrarlo como discrepancia.'); return; }
+    if (tienda === 'Todas') {
+      // v3.8: el error tambien se anuncia POR VOZ y vibra (antes solo salia un
+      // alert en pantalla y el operador, que no va viendo el telefono, no se enteraba)
+      anunciar('¡Atención! Ese código no está en la lista de este folio.');
+      if (navigator.vibrate) navigator.vibrate([80, 50, 80]);
+      bD.textContent = '⚠️ Ese código no está en la lista de este folio — no se registró. Si debe ir en esta carga, elige su tienda y vuelve a escanearlo.';
+      bD.classList.remove('hide');
+      ultLectura.ms = Date.now() + 4000; // que la camara no repita el anuncio en cada relectura
+      return;
+    }
     nota = 'DISCREPANCIA';
   }
   if (rep) {
@@ -559,7 +568,7 @@ async function registrar() {
   // Discrepancia (sin reparto posible)
   const d = { folio, sku, tienda, cant, ms: Date.now(), dev: DEV, nota, _tmp: 'local-' + Date.now() };
   PEND.push({ a: 'scan', d }); savePend(); render();
-  if (nota) { bD.textContent = '⚠️ Registrado como DISCREPANCIA: el SKU ' + sku + ' no va a la tienda ' + tienda; bD.classList.remove('hide'); }
+  if (nota) { bD.textContent = '⚠️ Registrado como DISCREPANCIA: el SKU ' + sku + ' no va a la tienda ' + tienda; bD.classList.remove('hide'); anunciar('¡Atención! Discrepancia: ese código no va a la tienda ' + tienda + '.'); if (navigator.vibrate) navigator.vibrate([80, 50, 80]); }
   subirEnFondo();
   $('#sku').value = '';
   if (navigator.vibrate) navigator.vibrate(60);
