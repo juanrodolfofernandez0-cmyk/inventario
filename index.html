@@ -41,6 +41,8 @@ header .sp{flex:1}
 .renglon .nums{font-size:15px;margin-top:2px}
 #discBanner{background:#7f1d1d;border:2px solid var(--ko);color:#fff;border-radius:12px;padding:12px;margin-top:10px;font-size:16px;font-weight:700;text-align:center}
 #okBanner{background:#14532d;border:2px solid var(--ok);color:#fff;border-radius:12px;padding:10px;margin-top:10px;font-size:15px;font-weight:700;text-align:center}
+#reader{height:210px;overflow:hidden;border-radius:12px}
+#reader video{width:100%!important;height:100%!important;object-fit:cover}
 #destBanner{background:#0c4a6e;border:2px solid var(--acc);color:#fff;border-radius:12px;padding:14px;margin-top:10px;font-size:26px;font-weight:800;text-align:center;line-height:1.25}
 .qty{display:flex;gap:8px;align-items:stretch}
 .qty button{width:64px;flex:none;font-size:26px}
@@ -105,13 +107,13 @@ video{width:100%;border-radius:12px;background:#000}
     <div id="reader"></div>
     <button class="btn s" id="camStop" style="margin-top:8px">Detener cámara</button>
   </div>
+  <div id="destBanner" class="hide"></div>
+  <div id="discBanner" class="hide"></div>
+  <div id="okBanner" class="hide"></div>
   <div style="margin-top:10px">
     <label>SKU (código de barras o captura manual)</label>
     <input type="text" id="sku" inputmode="text" autocomplete="off" placeholder="Escanea o escribe el SKU">
   </div>
-  <div id="destBanner" class="hide"></div>
-  <div id="discBanner" class="hide"></div>
-  <div id="okBanner" class="hide"></div>
   <button class="btn ok" id="regBtn" style="margin-top:12px;font-size:20px;min-height:62px">✅ Registrar</button>
   <button class="btn s" id="undoBtn" style="margin-top:8px">↩️ Deshacer último escaneo</button>
 </div>
@@ -171,10 +173,15 @@ function anunciar(texto) {
   if (!VOZ || !texto) return;
   try {
     if (!('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
+    const ss = window.speechSynthesis;
+    ss.cancel();
     const u = new SpeechSynthesisUtterance(texto);
     u.lang = 'es-MX'; u.rate = 1.05;
-    window.speechSynthesis.speak(u);
+    const vs = ss.getVoices ? ss.getVoices() : [];
+    const v = vs.find(x => /es[-_]MX/i.test(x.lang)) || vs.find(x => /^es/i.test(x.lang));
+    if (v) u.voice = v;
+    ss.speak(u);
+    if (ss.paused) ss.resume(); // iOS a veces deja la cola en pausa tras el cancel
   } catch (e) {}
 }
 // v3 — Regla 3: el código master de cada jaba trae código de barras en su
