@@ -99,6 +99,10 @@ video{width:100%;border-radius:12px;background:#000}
   </div>
   <div class="bar"><i id="sumBar" style="width:0%"></i></div>
   <div class="mu" id="sumJabas" style="margin-top:6px"></div>
+  <div class="tabs" style="margin-top:12px">
+    <button id="faseRec" class="tab on" type="button">📥 Recepción</button>
+    <button id="faseConf" class="tab" type="button">✅ Confirmación</button>
+  </div>
 </div>
 
 <div class="card">
@@ -116,6 +120,14 @@ video{width:100%;border-radius:12px;background:#000}
   </div>
   <button class="btn ok" id="regBtn" style="margin-top:12px;font-size:20px;min-height:62px">✅ Registrar</button>
   <button class="btn s" id="undoBtn" style="margin-top:8px">↩️ Deshacer último escaneo</button>
+</div>
+
+<div class="card hide" id="confCard">
+  <h3 style="margin:0 0 4px">✅ Confirmación por tienda</h3>
+  <div class="mu">Registro aparte de la recepción: aquí se confirma la carga de cada tienda contra el maestro.</div>
+  <div id="confSel" class="nums" style="margin-top:8px"></div>
+  <div id="confTabla" style="margin-top:4px"></div>
+  <div class="mu" id="confBultos" style="margin-top:6px"></div>
 </div>
 
 <div class="card" id="cardRenglones">
@@ -169,6 +181,8 @@ function normSku(s) {
 // de Juan: "la app debe decirlo en automático y en voz alta"). Con el botón
 // 🔊 del encabezado se silencia; el ajuste queda guardado en este equipo.
 let VOZ = true; try { VOZ = localStorage.getItem('inv_voz') !== '0'; } catch (e) {}
+let FASE = 'REC'; try { FASE = localStorage.getItem('inv_fase') === 'CONF' ? 'CONF' : 'REC'; } catch (e) {}
+function setFase(f) { FASE = f; try { localStorage.setItem('inv_fase', f); } catch (e) {} render(); }
 function anunciar(texto) {
   if (!VOZ || !texto) return;
   try {
@@ -325,14 +339,23 @@ function escaneosVisibles() {
   const pend = PEND.filter(p => p.a === 'scan').map(p => ({ id: p.d._tmp, folio: p.d.folio, sku: p.d.sku, tienda: p.d.tienda, cant: p.d.cant, ms: p.d.ms, nota: p.d.nota || '', pend: true }));
   return D.escaneos.concat(pend);
 }
-function mapaEscaneado(folio) {
+function mapaEscaneado(folio, fase) {
   const m = new Map();
   escaneosVisibles().forEach(s => {
     if (String(s.folio) !== String(folio)) return;
+    const esConf = (s.nota || '') === 'CONFIRMACION';
+    if (fase === 'CONF' ? !esConf : esConf) return; // v4.0: recepcion y confirmacion son registros apartes
     const k = String(s.sku) + '|' + String(s.tienda);
     m.set(k, (m.get(k) || 0) + (Number(s.cant) || 0));
   });
   return m;
+}
+// v4.0: conteo de CONFIRMACION de un renglon del maestro (espejo de escDe)
+function confDeRow(r, folio, mapaConf) {
+  if ((r.tipo || '') === 'JABA' || (r.tipo || '') === 'SUMINISTRO') {
+    return escaneosVisibles().filter(x => String(x.folio) === String(folio) && (x.nota || '') === 'CONFIRMACION' && String(x.tienda) === String(r.tienda) && sinEsp(x.sku) === sinEsp(r.sku)).reduce((a, x) => a + (Number(x.cant) || 0), 0);
+  }
+  return (mapaConf || mapaEscaneado(folio, 'CONF')).get(String(r.sku) + '|' + String(r.tienda)) || 0;
 }
 function filasActuales() {
   const f = folioSel(), t = tiendaSel(), mapa = mapaEscaneado(f);
@@ -418,6 +441,23 @@ function pintarRevision() {
   const bD = $('#discBanner'), bO = $('#okBanner'), bG = $('#destBanner');
   bD.classList.add('hide'); bO.classList.add('hide'); bG.classList.add('hide');
   if (!sku || !f) return;
+  if (FASE === 'CONF') { // v4.0: vista previa en modo confirmacion
+    const mc = masterDelFolio(sku, f);
+    if (mc && mc.noEsta) { bD.textContent = '⚠️ Ese master no está en la lista de este folio'; bD.classList.remove('hide'); return; }
+    if (mc) {
+      if (t && t !== 'Todas' && String(mc.tienda) !== String(t)) { bD.textContent = '⚠️ Esa jaba es de la tienda ' + mc.tienda + ', no de la ' + t; bD.classList.remove('hide'); return; }
+      bO.textContent = '📦 Jaba de la tienda ' + mc.tienda + ' — lista para confirmar';
+      bO.classList.remove('hide');
+      return;
+    }
+    if (!t || t === 'Todas') { bD.textContent = '⚠️ En confirmación elige primero la tienda'; bD.classList.remove('hide'); return; }
+    const fcv = filaConf(normSku(sku), f, t);
+    if (!fcv) { bD.textContent = '⚠️ Ese código no está en la lista de este folio'; bD.classList.remove('hide'); return; }
+    if (fcv.otra) { bD.textContent = '⚠️ Esa pieza va a la tienda ' + fcv.otra + ', no a la ' + t; bD.classList.remove('hide'); return; }
+    bO.textContent = '✅ Es de la ' + t + ' — confirmadas ' + confDeRow(fcv.row, f) + ' / ' + (Number(fcv.row.esperada) || 0);
+    bO.classList.remove('hide');
+    return;
+  }
   const master = masterDelFolio(sku, f); // v3.10: master valido solo si esta completo en este folio
   if (master && !master.noEsta) {
     bO.textContent = '📦 ' + (master.tipo === 'SUMINISTRO' ? 'Suministro' : 'Jaba') + ' master — va a la tienda ' + master.tienda;
@@ -500,7 +540,7 @@ function render() {
   const escDe = r => {
     if ((r.tipo || '') === 'JABA' || (r.tipo || '') === 'SUMINISTRO') {
       // los masters se escanean sin espacios (parseMaster): se cruza sin espacios
-      return escaneosVisibles().filter(x => String(x.folio) === String(f) && String(x.tienda) === String(r.tienda) && sinEsp(x.sku) === sinEsp(r.sku)).reduce((a, x) => a + (Number(x.cant) || 0), 0);
+      return escaneosVisibles().filter(x => String(x.folio) === String(f) && (x.nota || '') !== 'CONFIRMACION' && String(x.tienda) === String(r.tienda) && sinEsp(x.sku) === sinEsp(r.sku)).reduce((a, x) => a + (Number(x.cant) || 0), 0);
     }
     return mapaF.get(String(r.sku) + '|' + String(r.tienda)) || 0;
   };
@@ -521,6 +561,35 @@ function render() {
     const sum = arr => arr.reduce((a, r) => a + escDe(r), 0) + ' / ' + arr.reduce((a, r) => a + (Number(r.esperada) || 0), 0);
     return '<div class="nums" style="margin-top:6px">Tienda <b>' + esc(td) + '</b> · piezas ' + sum(pz) + (jb.length ? ' · jabas ' + sum(jb) : '') + (sm.length ? ' · suministros ' + sum(sm) : '') + (rp.length ? ' · ropa ' + sum(rp) : '') + '</div>';
   }).join('') : '<div class="mu" style="margin-top:6px">Sin datos.</div>';
+
+  // v4.0: tarjeta de confirmacion (visible solo en fase CONF)
+  const frB = $('#faseRec'), fcB = $('#faseConf'), cCard = $('#confCard');
+  if (frB) frB.classList.toggle('on', FASE === 'REC');
+  if (fcB) fcB.classList.toggle('on', FASE === 'CONF');
+  if (cCard) {
+    cCard.classList.toggle('hide', FASE !== 'CONF');
+    if (FASE === 'CONF') {
+      const mapaConf = mapaEscaneado(f, 'CONF');
+      const filasT = D.maestro.filter(r => String(r.folio) === String(f));
+      const tien = [...new Set(filasT.map(r => String(r.tienda)))].sort();
+      $('#confTabla').innerHTML = tien.map(td => {
+        const rs = filasT.filter(r => String(r.tienda) === td);
+        const pzR = rs.filter(r => ['SKU', 'ROPA'].includes(r.tipo || 'SKU'));
+        const cPz = pzR.reduce((a, r) => a + confDeRow(r, f, mapaConf), 0);
+        const ePz = pzR.reduce((a, r) => a + (Number(r.esperada) || 0), 0);
+        const rPz = pzR.reduce((a, r) => a + escDe(r), 0);
+        return '<div class="nums" style="margin-top:6px">Tienda <b>' + esc(td) + '</b> · piezas — esperado ' + ePz + ' · recibido ' + rPz + ' · <b>confirmado ' + cPz + '</b>' + (cPz >= ePz && ePz > 0 ? ' ✅' : '') + '</div>';
+      }).join('');
+      const bulRowsC = filasT.filter(r => ['JABA', 'SUMINISTRO', 'VALE'].includes(r.tipo || ''));
+      const bulC = bulRowsC.reduce((a, r) => a + Math.min(confDeRow(r, f, mapaConf), Number(r.esperada) || 0), 0);
+      const bulE = bulRowsC.reduce((a, r) => a + (Number(r.esperada) || 0), 0);
+      $('#confBultos').textContent = 'Bultos (jabas, suministros y vale) confirmados: ' + bulC + ' / ' + bulE;
+      const tS = tiendaSel();
+      $('#confSel').innerHTML = (tS && tS !== 'Todas')
+        ? 'Confirmando la tienda <b>' + esc(tS) + '</b> — escanea su carga; lo que no sea de esta tienda no se registra.'
+        : 'Elige arriba la tienda que vas a confirmar.';
+    }
+  }
   pintarRevision();
 }
 
@@ -534,11 +603,66 @@ function render() {
 //   excedente y se confirma antes de registrar.
 // Regla 2 — el operador solo escanea (y confirma la cantidad cuando manda
 //   más de una pieza): la app asigna, anuncia y muestra el destino.
+// v4.0: CONFIRMACION por tienda (idea de Juan, 3 dic 2026): un registro
+// APARTE de la recepcion. Se confirma la carga de UNA tienda contra el
+// maestro; lo que no es de esa tienda NO se registra y se anuncia por voz.
+// Sus escaneos llevan la nota CONFIRMACION y no tocan los conteos de recepcion.
+function filaConf(skuNorm, folio, tienda) {
+  const rows = D.maestro.filter(r => String(r.folio) === String(folio) && !['JABA', 'SUMINISTRO'].includes(r.tipo || '') && String(r.sku) === String(skuNorm));
+  if (!rows.length) return null;
+  const row = rows.find(r => String(r.tienda) === String(tienda));
+  return row ? { row } : { otra: String(rows[0].tienda) };
+}
+function tiendaConfCompleta(folio, t) {
+  const mapaConf = mapaEscaneado(folio, 'CONF');
+  return D.maestro.filter(r => String(r.folio) === String(folio) && String(r.tienda) === String(t))
+    .every(r => confDeRow(r, folio, mapaConf) >= (Number(r.esperada) || 0));
+}
+async function registrarConf(crudo, folio) {
+  const bD = $('#discBanner');
+  bD.classList.add('hide');
+  const t = tiendaSel();
+  const listo = () => { $('#sku').value = ''; if (navigator.vibrate) navigator.vibrate(60); $('#sku').focus(); };
+  const errorVoz = msg => {
+    anunciar(msg);
+    if (navigator.vibrate) navigator.vibrate([80, 50, 80]);
+    bD.textContent = msg;
+    bD.classList.remove('hide');
+    ultLectura.ms = Date.now() + 4000;
+  };
+  if (!t || t === 'Todas') { errorVoz('⚠️ En confirmación se trabaja UNA tienda: elige la tienda arriba.'); anunciar('Elige la tienda que vas a confirmar.'); return; }
+  const master = masterDelFolio(crudo, folio);
+  if (master && master.noEsta) { errorVoz('⚠️ Ese master no está en la lista de este folio — no se confirmó.'); anunciar('¡Atención! Esa jaba no está en la lista de este folio.'); return; }
+  if (master) {
+    if (String(master.tienda) !== String(t)) { errorVoz('⚠️ Esa jaba es de la tienda ' + master.tienda + ' — no se confirmó en la ' + t + '.'); anunciar('¡Atención! Esa jaba es de la ' + master.tienda + ', no de la ' + t + '.'); return; }
+    const d = { folio, sku: master.codigo, tienda: t, cant: 1, ms: Date.now(), dev: DEV, nota: 'CONFIRMACION', _tmp: 'local-' + Date.now() + '-conf' };
+    PEND.push({ a: 'scan', d }); savePend(); render();
+    anunciar(tiendaConfCompleta(folio, t) ? '¡Tienda ' + t + ' completa y confirmada!' : '¡Confirmada, tienda ' + t + '!');
+    mostrarDestino('✅ Confirmada → tienda ' + t);
+    subirEnFondo(); listo();
+    return;
+  }
+  const sku = normSku(normCode(crudo));
+  const fc = filaConf(sku, folio, t);
+  if (!fc) { errorVoz('⚠️ Ese código no está en la lista de este folio — no se confirmó.'); anunciar('¡Atención! Ese código no está en la lista de este folio.'); return; }
+  if (fc.otra) { errorVoz('⚠️ Esa pieza va a la tienda ' + fc.otra + ' — no se confirmó en la ' + t + '.'); anunciar('¡Atención! Esa pieza va a la ' + fc.otra + ', no a la ' + t + '.'); return; }
+  const ya = confDeRow(fc.row, folio);
+  const esp = Number(fc.row.esperada) || 0;
+  const d = { folio, sku, tienda: t, cant: 1, ms: Date.now(), dev: DEV, nota: 'CONFIRMACION', _tmp: 'local-' + Date.now() + '-conf' };
+  PEND.push({ a: 'scan', d }); savePend(); render();
+  if (ya + 1 > esp) anunciar('¡Ojo! Esa pieza ya estaba completa en la ' + t + ': sobra una.');
+  else if (tiendaConfCompleta(folio, t)) anunciar('¡Tienda ' + t + ' completa y confirmada!');
+  else anunciar('¡Confirmada, tienda ' + t + '!');
+  mostrarDestino('✅ Confirmada → tienda ' + t + ' (' + (ya + 1) + '/' + esp + ')');
+  subirEnFondo(); listo();
+}
+
 async function registrar() {
   const crudo = $('#sku').value.trim();
   const folio = folioSel();
   if (!folio) { alert('No hay folio elegido (¿ya se cargó el maestro?).'); return; }
   if (!crudo) { alert('Falta el SKU: escanéalo o escríbelo.'); return; }
+  if (FASE === 'CONF') { await registrarConf(crudo, folio); return; }
   const cant = 1; // v3.6: sin campo de cantidad (decision de Juan): cada registro es 1 pieza, escaneada o capturada a mano
   const bD = $('#discBanner'), bG = $('#destBanner');
   const mostrarDestino = texto => { bG.textContent = texto; bG.classList.remove('hide'); };
@@ -709,6 +833,8 @@ $('#devBtn').onclick = () => {
 window.addEventListener('online', async () => { await flushPend(); await pull(); });
 $('#vozBtn').textContent = VOZ ? '🔊' : '🔇';
 $('#vozBtn').onclick = () => { VOZ = !VOZ; try { localStorage.setItem('inv_voz', VOZ ? '1' : '0'); } catch (e) {} $('#vozBtn').textContent = VOZ ? '🔊' : '🔇'; if (VOZ) anunciar('Voz activada'); };
+$('#faseRec').onclick = () => setFase('REC');
+$('#faseConf').onclick = () => setFase('CONF');
 $('#lockTienda').addEventListener('change', () => { $('#tiendaSel').disabled = $('#lockTienda').checked; });
 // Pestañas: Escanear (operación) y Renglones (el maestro en su propia vista,
 // sin obligar a bajar por toda la pantalla) — pedido de Juan, 3 dic 2026.
