@@ -61,6 +61,8 @@ body.en-lobby .tabs,body.en-lobby .card{display:none}
 .lobbtn{display:block;width:100%;text-align:left;margin-top:10px;padding:18px;border-radius:14px;border:1px solid var(--bd);background:var(--card);color:var(--tx);cursor:pointer}
 .lobbtn b{font-size:21px}
 .lobbtn span{display:block;margin-top:4px;color:var(--mut);font-size:14px}
+#loadWrap{display:none;margin-top:10px;padding:16px;border-radius:14px;border:1px solid var(--bd);background:var(--card)}
+#loadWrap textarea{width:100%;min-height:110px;box-sizing:border-box}
 </style>
 </head>
 <body>
@@ -79,6 +81,25 @@ body.en-lobby .tabs,body.en-lobby .card{display:none}
   <button class="lobbtn" id="areaRec" type="button"><b>📥 Recepción</b><span id="areaRecSub">Folios de surtido</span></button>
   <button class="lobbtn" id="areaTda" type="button"><b>🏪 Tienda (TDA)</b><span id="areaTdaSub">Elige la tienda y confirma su carga</span></button>
   <button class="lobbtn" id="areaCli" type="button"><b>🚚 Entrega a clientes</b><span id="areaCliSub">Rutas por jaula</span></button>
+  <button class="lobbtn" id="areaLoad" type="button"><b>➕ Cargar un folio nuevo</b><span>Sin depender de nadie: pega la lista y queda cargada</span></button>
+  <div id="loadWrap">
+    <label>Nombre del folio</label>
+    <input type="text" id="loadFolio" placeholder="Ej. CARGA-174 o RUTA-8">
+    <label style="margin-top:8px">Tipo de folio</label>
+    <select id="loadTipo">
+      <option value="SURTIDO">Surtido (recepción)</option>
+      <option value="ENTREGA">Entrega a tienda</option>
+      <option value="CLIENTES">Entrega a clientes (por jaula)</option>
+    </select>
+    <label style="margin-top:8px">Lista (una fila por renglón: SKU, descripción, tienda o jaula, cantidad y tipo si aplica)</label>
+    <textarea id="loadTxt" placeholder="664847&#9;Lavadora Mabe&#9;328&#9;2&#9;SKU"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button class="btn s" id="loadFileBtn" type="button">📄 Elegir archivo CSV</button>
+      <input type="file" id="loadFile" accept=".csv,.txt,.tsv" class="hide">
+      <button class="btn" id="loadGo" type="button">⬆️ Cargar folio</button>
+    </div>
+    <div class="mu" id="loadMsg" style="margin-top:8px">Puedes copiar las columnas desde tu hoja de cálculo y pegarlas aquí. Columnas: SKU · descripción · tienda/jaula · cantidad · tipo (SKU, ROPA, JABA, SUMINISTRO o VALE; si no viene, se toma como SKU).</div>
+  </div>
 </div>
 <div class="tabs">
   <button id="tabEsc" class="on">📷 Escanear</button>
@@ -906,6 +927,46 @@ $('#vozBtn').textContent = VOZ ? '🔊' : '🔇';
 $('#vozBtn').onclick = () => { VOZ = !VOZ; try { localStorage.setItem('inv_voz', VOZ ? '1' : '0'); } catch (e) {} $('#vozBtn').textContent = VOZ ? '🔊' : '🔇'; if (VOZ) anunciar('Voz activada'); };
 $('#faseRec').onclick = () => setFase('REC');
 $('#faseConf').onclick = () => setFase('CONF');
+// v5.3: cargar folios SIN depender de Cachetes (pregunta de Juan): el backend
+// ya tenia la accion loadMaestro; faltaba la pantalla. Se pega la lista desde
+// la hoja de calculo (o un CSV) y la app la valida y la sube.
+function parseMaestroTexto(txt) {
+  const rows = [];
+  String(txt || '').split(/\r?\n/).forEach((ln, i) => {
+    const t = ln.trim();
+    if (!t) return;
+    const c = t.split(/\t|;|,/).map(x => x.trim());
+    if (i === 0 && /sku/i.test(c[0])) return; // encabezado
+    if (c.length < 4) return;
+    const esp = Number(String(c[3]).replace(/[^0-9.]/g, '')) || 0;
+    const tipo = c[4] ? String(c[4]).toUpperCase() : 'SKU';
+    rows.push({ sku: c[0], desc: c[1] || '', tienda: c[2], esperada: esp, tipo: ['SKU', 'ROPA', 'JABA', 'SUMINISTRO', 'VALE'].includes(tipo) ? tipo : 'SKU' });
+  });
+  return rows.filter(r => r.sku && r.tienda);
+}
+async function cargarFolioNuevo() {
+  const folio = $('#loadFolio').value.trim();
+  const tipoFolio = $('#loadTipo').value;
+  const msg = $('#loadMsg');
+  if (!folio) { msg.textContent = '⚠️ Falta el nombre del folio.'; return; }
+  const rows = parseMaestroTexto($('#loadTxt').value);
+  if (!rows.length) { msg.textContent = '⚠️ No leí ningún renglón válido. Revisa las columnas: SKU, descripción, tienda/jaula, cantidad.'; return; }
+  msg.textContent = 'Subiendo ' + rows.length + ' renglones…';
+  try {
+    const r = await call('loadMaestro', { folio, tipoFolio, rows });
+    if (!r.ok) { msg.textContent = '⚠️ El servidor dijo: ' + (r.error || 'error'); return; }
+    msg.textContent = '✔ Folio ' + folio + ' cargado con ' + r.n + ' renglones.';
+    anunciar('Folio ' + folio + ' cargado.');
+    await pull();
+    entrarArea(tipoFolio === 'SURTIDO' ? 'REC' : tipoFolio === 'ENTREGA' ? 'TDA' : 'CLI');
+    const fs = $('#folioSel'); if (fs) { fs.value = folio; try { localStorage.setItem('inv_folio', folio); } catch (e) {} }
+    render(); await pull();
+  } catch (e) { msg.textContent = '⚠️ No se pudo subir (red o servidor). Intenta de nuevo.'; }
+}
+$('#areaLoad').onclick = () => { const w = $('#loadWrap'); w.style.display = w.style.display === 'block' ? 'none' : 'block'; };
+$('#loadFileBtn').onclick = () => $('#loadFile').click();
+$('#loadFile').addEventListener('change', () => { const f = $('#loadFile').files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => { $('#loadTxt').value = String(rd.result || ''); $('#loadMsg').textContent = 'Archivo leído: ' + f.name + ' — revisa la lista y toca Cargar folio.'; }; rd.readAsText(f); });
+$('#loadGo').onclick = cargarFolioNuevo;
 $('#areaRec').onclick = () => entrarArea('REC');
 $('#areaTda').onclick = () => entrarArea('TDA');
 $('#areaCli').onclick = () => entrarArea('CLI');
