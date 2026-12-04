@@ -218,8 +218,13 @@ function masterDelFolio(crudo, folio) {
   }
   if (!tienda) return null;
   const core = c => sinEsp(c).replace(/^[A-Z]\d{3}/, '');
-  const coreScan = core(limpio);
-  const row = D.maestro.find(r => String(r.folio) === String(folio) && ['JABA', 'SUMINISTRO'].includes(r.tipo || '') && core(r.sku) === coreScan);
+  // v3.11: primero coincidencia EXACTA del codigo completo, letra incluida.
+  // Comparar solo el nucleo (sin la letra) confundia C246 con M246 y S246,
+  // que son piezas distintas (lo detecto Juan con C246...002 de la 1343).
+  // El nucleo queda solo como respaldo si el codigo de barras trae puros numeros.
+  const rowsM = D.maestro.filter(r => String(r.folio) === String(folio) && ['JABA', 'SUMINISTRO'].includes(r.tipo || ''));
+  let row = rowsM.find(r => sinEsp(r.sku) === limpio);
+  if (!row && /^\d+$/.test(limpio)) row = rowsM.find(r => core(r.sku) === limpio);
   if (!row) return { noEsta: true, tienda };
   return { row, tienda: String(row.tienda), codigo: String(row.sku), tipo: String(row.tipo || '') };
 }
@@ -238,7 +243,9 @@ function setSync(t) { $('#sync').textContent = t + (PEND.length ? ' · ⏳ ' + P
 
 // ===== Comunicación con el servidor (patrón del checador) =====
 async function call(a, d) {
-  const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ key: KEY, pass: DPASS, action: a, ...d }) });
+  const body = { key: KEY, pass: DPASS, action: a, ...d };
+  if (body._tmp && !body.tmp) body.tmp = body._tmp; // v3.11: el servidor lee 'tmp' (la deduplicacion nunca funcionaba con '_tmp')
+  const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) });
   return r.json();
 }
 async function login() {
