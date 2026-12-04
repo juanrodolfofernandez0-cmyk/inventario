@@ -76,7 +76,7 @@ body.en-lobby .tabs,body.en-lobby .card{display:none}
   <button class="iconbtn" id="refreshBtn" title="Actualizar datos">🔄</button>
 </header>
 <div id="lobby">
-  <button class="lobbtn" id="areaRec" type="button"><b>📥 Recepción</b><span id="areaRecSub">Folios de surtido y de entrega a tienda</span></button>
+  <button class="lobbtn" id="areaRec" type="button"><b>📥 Recepción</b><span id="areaRecSub">Folios de surtido</span></button>
   <button class="lobbtn" id="areaTda" type="button"><b>🏪 Tienda (TDA)</b><span id="areaTdaSub">Elige la tienda y confirma su carga</span></button>
   <button class="lobbtn" id="areaCli" type="button"><b>🚚 Entrega a clientes</b><span id="areaCliSub">Rutas por jaula</span></button>
 </div>
@@ -95,7 +95,7 @@ body.en-lobby .tabs,body.en-lobby .card{display:none}
       <label>Folio / embarque</label>
       <select id="folioSel"></select>
     </div>
-    <div>
+    <div id="tiendaWrap">
       <label id="tiendaLbl">Tienda destino</label>
       <select id="tiendaSel">
         <option value="Todas">Todas</option>
@@ -203,17 +203,23 @@ function setFase(f) { FASE = f; try { localStorage.setItem('inv_fase', f); } cat
 // carga) y Entrega a clientes (rutas por jaula). Cada folio tiene un
 // TipoFolio (columna H del maestro) y cada area muestra solo los suyos.
 let AREA = ''; try { AREA = localStorage.getItem('inv_area') || ''; } catch (e) {}
-const TIPOS_AREA = { REC: ['SURTIDO', 'ENTREGA'], TDA: ['ENTREGA', 'SURTIDO'], CLI: ['CLIENTES'] };
+const TIPOS_AREA = { REC: ['SURTIDO'], TDA: ['ENTREGA'], CLI: ['CLIENTES'] }; // v5.1: recepcion SOLO surtido (correccion de Juan)
 function folioTipo(f) { const r = D.maestro.find(x => String(x.folio) === String(f)); return (r && r.tipoFolio) ? String(r.tipoFolio) : 'SURTIDO'; }
 function aplicarArea() {
   document.body.classList.toggle('en-lobby', !AREA);
   const tit = { REC: '📥 Recepción', TDA: '🏪 Tienda (TDA)', CLI: '🚚 Entrega a clientes' }[AREA] || '';
   const at = $('#areaTitle'); if (at) at.textContent = tit;
   const lb = $('#tiendaLbl'); if (lb) lb.textContent = AREA === 'CLI' ? 'Jaula' : 'Tienda destino';
+  const tw = $('#tiendaWrap'); if (tw) tw.style.display = AREA === 'REC' ? 'none' : ''; // v5.1: en recepcion no se elige tienda
   const ct = $('#confTitle'); if (ct) ct.textContent = AREA === 'CLI' ? '✅ Confirmación por jaula' : '✅ Confirmación por tienda';
 }
 function entrarArea(a) {
   AREA = a; try { localStorage.setItem('inv_area', a); } catch (e) {}
+  if (a === 'REC') { // v5.1: la recepcion siempre trabaja todas las tiendas (reparto automatico)
+    const ts = $('#tiendaSel'); if (ts) ts.value = 'Todas';
+    const lk = $('#lockTienda'); if (lk) lk.checked = false;
+    try { localStorage.setItem('inv_tienda', 'Todas'); } catch (e) {}
+  }
   if (a === 'TDA' || a === 'CLI') {
     FASE = 'CONF'; try { localStorage.setItem('inv_fase', 'CONF'); } catch (e) {}
     const lk = $('#lockTienda'); if (lk) lk.checked = true;
@@ -533,7 +539,7 @@ function render() {
   const tiposArea = TIPOS_AREA[AREA];
   const folios = tiposArea ? todosFolios.filter(f => tiposArea.includes(folioTipo(f))) : todosFolios;
   const cntTipo = t => todosFolios.filter(f => folioTipo(f) === t).length;
-  const sR = $('#areaRecSub'); if (sR) sR.textContent = 'Folios de surtido y de entrega a tienda · ' + (cntTipo('SURTIDO') + cntTipo('ENTREGA')) + ' folio(s)';
+  const sR = $('#areaRecSub'); if (sR) sR.textContent = 'Folios de surtido · ' + cntTipo('SURTIDO') + ' folio(s)';
   const sT = $('#areaTdaSub'); if (sT) sT.textContent = 'Elige la tienda y confirma su carga · ' + cntTipo('ENTREGA') + ' folio(s) de entrega';
   const sC = $('#areaCliSub'); if (sC) sC.textContent = 'Rutas por jaula · ' + cntTipo('CLIENTES') + ' folio(s)';
   const guardado = (() => { try { return localStorage.getItem('inv_folio') || ''; } catch (e) { return ''; } })();
