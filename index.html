@@ -55,6 +55,12 @@ video{width:100%;border-radius:12px;background:#000}
 .tabs{display:flex;gap:8px;margin-top:10px}
 .tabs button{flex:1;padding:13px;border-radius:12px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font-size:17px;font-weight:800;cursor:pointer}
 .tabs button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+#lobby{display:none}
+body.en-lobby #lobby{display:block}
+body.en-lobby .tabs,body.en-lobby .card{display:none}
+.lobbtn{display:block;width:100%;text-align:left;margin-top:10px;padding:18px;border-radius:14px;border:1px solid var(--bd);background:var(--card);color:var(--tx);cursor:pointer}
+.lobbtn b{font-size:21px}
+.lobbtn span{display:block;margin-top:4px;color:var(--mut);font-size:14px}
 </style>
 </head>
 <body>
@@ -69,19 +75,28 @@ video{width:100%;border-radius:12px;background:#000}
   <button class="iconbtn" id="lockBtn" title="Cambiar contraseña del dispositivo">🔒</button>
   <button class="iconbtn" id="refreshBtn" title="Actualizar datos">🔄</button>
 </header>
+<div id="lobby">
+  <button class="lobbtn" id="areaRec" type="button"><b>📥 Recepción</b><span id="areaRecSub">Folios de surtido y de entrega a tienda</span></button>
+  <button class="lobbtn" id="areaTda" type="button"><b>🏪 Tienda (TDA)</b><span id="areaTdaSub">Elige la tienda y confirma su carga</span></button>
+  <button class="lobbtn" id="areaCli" type="button"><b>🚚 Entrega a clientes</b><span id="areaCliSub">Rutas por jaula</span></button>
+</div>
 <div class="tabs">
   <button id="tabEsc" class="on">📷 Escanear</button>
   <button id="tabRen">📋 Renglones</button>
 </div>
 
 <div class="card">
+  <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+    <button class="btn s" id="menuBtn" type="button" style="width:auto;padding:8px 14px">← Menú</button>
+    <b id="areaTitle" style="font-size:18px">📥 Recepción</b>
+  </div>
   <div class="row">
     <div>
       <label>Folio / embarque</label>
       <select id="folioSel"></select>
     </div>
     <div>
-      <label>Tienda destino</label>
+      <label id="tiendaLbl">Tienda destino</label>
       <select id="tiendaSel">
         <option value="Todas">Todas</option>
         <option value="94">94</option>
@@ -123,7 +138,7 @@ video{width:100%;border-radius:12px;background:#000}
 </div>
 
 <div class="card hide" id="confCard">
-  <h3 style="margin:0 0 4px">✅ Confirmación por tienda</h3>
+  <h3 style="margin:0 0 4px" id="confTitle">✅ Confirmación por tienda</h3>
   <div class="mu">Registro aparte de la recepción: aquí se confirma la carga de cada tienda contra el maestro.</div>
   <div id="confSel" class="nums" style="margin-top:8px"></div>
   <div id="confTabla" style="margin-top:4px"></div>
@@ -183,6 +198,29 @@ function normSku(s) {
 let VOZ = true; try { VOZ = localStorage.getItem('inv_voz') !== '0'; } catch (e) {}
 let FASE = 'REC'; try { FASE = localStorage.getItem('inv_fase') === 'CONF' ? 'CONF' : 'REC'; } catch (e) {}
 function setFase(f) { FASE = f; try { localStorage.setItem('inv_fase', f); } catch (e) {} render(); }
+// v5: LOBBY con tres areas (idea de Juan, 3 dic 2026): Recepcion (folios de
+// surtido y de entrega a tienda), Tienda (elegir la tienda y confirmar su
+// carga) y Entrega a clientes (rutas por jaula). Cada folio tiene un
+// TipoFolio (columna H del maestro) y cada area muestra solo los suyos.
+let AREA = ''; try { AREA = localStorage.getItem('inv_area') || ''; } catch (e) {}
+const TIPOS_AREA = { REC: ['SURTIDO', 'ENTREGA'], TDA: ['ENTREGA', 'SURTIDO'], CLI: ['CLIENTES'] };
+function folioTipo(f) { const r = D.maestro.find(x => String(x.folio) === String(f)); return (r && r.tipoFolio) ? String(r.tipoFolio) : 'SURTIDO'; }
+function aplicarArea() {
+  document.body.classList.toggle('en-lobby', !AREA);
+  const tit = { REC: '📥 Recepción', TDA: '🏪 Tienda (TDA)', CLI: '🚚 Entrega a clientes' }[AREA] || '';
+  const at = $('#areaTitle'); if (at) at.textContent = tit;
+  const lb = $('#tiendaLbl'); if (lb) lb.textContent = AREA === 'CLI' ? 'Jaula' : 'Tienda destino';
+  const ct = $('#confTitle'); if (ct) ct.textContent = AREA === 'CLI' ? '✅ Confirmación por jaula' : '✅ Confirmación por tienda';
+}
+function entrarArea(a) {
+  AREA = a; try { localStorage.setItem('inv_area', a); } catch (e) {}
+  if (a === 'TDA' || a === 'CLI') {
+    FASE = 'CONF'; try { localStorage.setItem('inv_fase', 'CONF'); } catch (e) {}
+    const lk = $('#lockTienda'); if (lk) lk.checked = true;
+  }
+  aplicarArea(); render(); pull();
+}
+function irLobby() { AREA = ''; try { localStorage.setItem('inv_area', ''); } catch (e) {} aplicarArea(); render(); }
 function anunciar(texto) {
   if (!VOZ || !texto) return;
   try {
@@ -491,7 +529,13 @@ function pintarRevision() {
 // ===== Render =====
 function render() {
   // Selector de folios (desde el maestro), conservando la elección guardada
-  const folios = [...new Set(D.maestro.map(r => String(r.folio)))];
+  const todosFolios = [...new Set(D.maestro.map(r => String(r.folio)))];
+  const tiposArea = TIPOS_AREA[AREA];
+  const folios = tiposArea ? todosFolios.filter(f => tiposArea.includes(folioTipo(f))) : todosFolios;
+  const cntTipo = t => todosFolios.filter(f => folioTipo(f) === t).length;
+  const sR = $('#areaRecSub'); if (sR) sR.textContent = 'Folios de surtido y de entrega a tienda · ' + (cntTipo('SURTIDO') + cntTipo('ENTREGA')) + ' folio(s)';
+  const sT = $('#areaTdaSub'); if (sT) sT.textContent = 'Elige la tienda y confirma su carga · ' + cntTipo('ENTREGA') + ' folio(s) de entrega';
+  const sC = $('#areaCliSub'); if (sC) sC.textContent = 'Rutas por jaula · ' + cntTipo('CLIENTES') + ' folio(s)';
   const guardado = (() => { try { return localStorage.getItem('inv_folio') || ''; } catch (e) { return ''; } })();
   const actual = folioSel();
   $('#folioSel').innerHTML = folios.length
@@ -499,6 +543,21 @@ function render() {
     : '<option value="">(sin maestro cargado)</option>';
   const tGuardada = (() => { try { return localStorage.getItem('inv_tienda') || 'Todas'; } catch (e) { return 'Todas'; } })();
   if (!$('#tiendaSel').dataset.set) { $('#tiendaSel').value = tGuardada; $('#tiendaSel').dataset.set = '1'; }
+  // v5: en Clientes el selector de tienda se convierte en las jaulas del folio
+  const tSel = $('#tiendaSel');
+  if (AREA === 'CLI') {
+    const jaulas = [...new Set(D.maestro.filter(r => String(r.folio) === String(folioSel())).map(r => String(r.tienda)))].sort();
+    const firma = 'CLI:' + jaulas.join(',');
+    if (tSel.dataset.firma !== firma) {
+      tSel.innerHTML = '<option value="Todas">Todas</option>' + jaulas.map(j => '<option value="' + esc(j) + '">' + esc(j) + '</option>').join('');
+      tSel.dataset.firma = firma;
+      tSel.value = jaulas.includes(tGuardada) ? tGuardada : 'Todas';
+    }
+  } else if (tSel.dataset.firma) {
+    tSel.innerHTML = '<option value="Todas">Todas</option><option value="94">94</option><option value="328">328</option><option value="1342">1342</option><option value="1343">1343</option>';
+    delete tSel.dataset.firma;
+    tSel.value = ['Todas', '94', '328', '1342', '1343'].includes(tGuardada) ? tGuardada : 'Todas';
+  }
 
   const filas = filasActuales();
   const filasHdr = filas.filter(r => (r.tipo || 'SKU') === 'SKU'); // el encabezado cuenta la mercancia NUEVO; ropa y vale se ven en su renglon y en el resumen
@@ -572,13 +631,14 @@ function render() {
       const mapaConf = mapaEscaneado(f, 'CONF');
       const filasT = D.maestro.filter(r => String(r.folio) === String(f));
       const tien = [...new Set(filasT.map(r => String(r.tienda)))].sort();
+      const palabra = AREA === 'CLI' ? 'Jaula' : 'Tienda';
       $('#confTabla').innerHTML = tien.map(td => {
         const rs = filasT.filter(r => String(r.tienda) === td);
         const pzR = rs.filter(r => ['SKU', 'ROPA'].includes(r.tipo || 'SKU'));
         const cPz = pzR.reduce((a, r) => a + confDeRow(r, f, mapaConf), 0);
         const ePz = pzR.reduce((a, r) => a + (Number(r.esperada) || 0), 0);
         const rPz = pzR.reduce((a, r) => a + escDe(r), 0);
-        return '<div class="nums" style="margin-top:6px">Tienda <b>' + esc(td) + '</b> · piezas — esperado ' + ePz + ' · recibido ' + rPz + ' · <b>confirmado ' + cPz + '</b>' + (cPz >= ePz && ePz > 0 ? ' ✅' : '') + '</div>';
+        return '<div class="nums" style="margin-top:6px">' + palabra + ' <b>' + esc(td) + '</b> · piezas — esperado ' + ePz + ' · recibido ' + rPz + ' · <b>confirmado ' + cPz + '</b>' + (cPz >= ePz && ePz > 0 ? ' ✅' : '') + '</div>';
       }).join('');
       const bulRowsC = filasT.filter(r => ['JABA', 'SUMINISTRO', 'VALE'].includes(r.tipo || ''));
       const bulC = bulRowsC.reduce((a, r) => a + Math.min(confDeRow(r, f, mapaConf), Number(r.esperada) || 0), 0);
@@ -586,8 +646,8 @@ function render() {
       $('#confBultos').textContent = 'Bultos (jabas, suministros y vale) confirmados: ' + bulC + ' / ' + bulE;
       const tS = tiendaSel();
       $('#confSel').innerHTML = (tS && tS !== 'Todas')
-        ? 'Confirmando la tienda <b>' + esc(tS) + '</b> — escanea su carga; lo que no sea de esta tienda no se registra.'
-        : 'Elige arriba la tienda que vas a confirmar.';
+        ? 'Confirmando la ' + palabra.toLowerCase() + ' <b>' + esc(tS) + '</b> — escanea su carga; lo que no sea de esta ' + palabra.toLowerCase() + ' no se registra.'
+        : 'Elige arriba la ' + palabra.toLowerCase() + ' que vas a confirmar.';
     }
   }
   pintarRevision();
@@ -835,6 +895,11 @@ $('#vozBtn').textContent = VOZ ? '🔊' : '🔇';
 $('#vozBtn').onclick = () => { VOZ = !VOZ; try { localStorage.setItem('inv_voz', VOZ ? '1' : '0'); } catch (e) {} $('#vozBtn').textContent = VOZ ? '🔊' : '🔇'; if (VOZ) anunciar('Voz activada'); };
 $('#faseRec').onclick = () => setFase('REC');
 $('#faseConf').onclick = () => setFase('CONF');
+$('#areaRec').onclick = () => entrarArea('REC');
+$('#areaTda').onclick = () => entrarArea('TDA');
+$('#areaCli').onclick = () => entrarArea('CLI');
+$('#menuBtn').onclick = () => irLobby();
+aplicarArea();
 $('#lockTienda').addEventListener('change', () => { $('#tiendaSel').disabled = $('#lockTienda').checked; });
 // Pestañas: Escanear (operación) y Renglones (el maestro en su propia vista,
 // sin obligar a bajar por toda la pantalla) — pedido de Juan, 3 dic 2026.
