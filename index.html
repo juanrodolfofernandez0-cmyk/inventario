@@ -198,6 +198,31 @@ function parseMaster(crudo) {
   const tienda = String(Number(m[1])); // "0328" → "328", "0094" → "94"
   return { codigo, tienda };
 }
+// v3.10 (observacion de Juan): la app decidia la tienda de la jaba SOLO por el
+// segmento de tienda del master (lo que va tras "C246 ", desde el sexto
+// caracter) y aceptaba el codigo sin comprobar el resto: con el consecutivo
+// final cambiado, o una jaba de otra carga, igual lo registraba. Ahora el
+// master solo vale si su codigo COMPLETO esta en el maestro de ESTE folio.
+// Se acepta la forma sin prefijo de letra (hay etiquetas cuyo codigo de
+// barras trae solo los numeros), comparando el nucleo sin el prefijo C246.
+function masterDelFolio(crudo, folio) {
+  const limpio = sinEsp(crudo).toUpperCase();
+  const pm = parseMaster(crudo);
+  let tienda = pm ? pm.tienda : null;
+  if (!tienda && /^\d{12,}$/.test(limpio)) {
+    // Sin letra inicial podria ser ropa o un SKU largo de este folio: eso NO es master
+    const esArticulo = D.maestro.some(r => String(r.folio) === String(folio) && !['JABA', 'SUMINISTRO'].includes(r.tipo || '') && sinEsp(r.sku) === limpio);
+    if (esArticulo) return null;
+    const hit = /(0094|0328|1342|1343)/.exec(limpio);
+    if (hit) tienda = String(parseInt(hit[1], 10));
+  }
+  if (!tienda) return null;
+  const core = c => sinEsp(c).replace(/^[A-Z]\d{3}/, '');
+  const coreScan = core(limpio);
+  const row = D.maestro.find(r => String(r.folio) === String(folio) && ['JABA', 'SUMINISTRO'].includes(r.tipo || '') && core(r.sku) === coreScan);
+  if (!row) return { noEsta: true, tienda };
+  return { row, tienda: String(row.tienda), codigo: String(row.sku), tipo: String(row.tipo || '') };
+}
 // v3: la regla de los ceros solo aplica a códigos cortos (hasta 7 caracteres);
 // los largos (ropa de 16 dígitos, masters de jaba/suministro) van tal cual.
 function normCode(s) {
@@ -386,10 +411,15 @@ function pintarRevision() {
   const bD = $('#discBanner'), bO = $('#okBanner'), bG = $('#destBanner');
   bD.classList.add('hide'); bO.classList.add('hide'); bG.classList.add('hide');
   if (!sku || !f) return;
-  const master = parseMaster(sku); // v3: jaba por su master — el código trae la tienda
-  if (master) {
-    bO.textContent = '📦 Jaba master — va a la tienda ' + master.tienda;
+  const master = masterDelFolio(sku, f); // v3.10: master valido solo si esta completo en este folio
+  if (master && !master.noEsta) {
+    bO.textContent = '📦 ' + (master.tipo === 'SUMINISTRO' ? 'Suministro' : 'Jaba') + ' master — va a la tienda ' + master.tienda;
     bO.classList.remove('hide');
+    return;
+  }
+  if (master && master.noEsta) {
+    bD.textContent = '⚠️ Ese master no está en la lista de este folio — no se registrará';
+    bD.classList.remove('hide');
     return;
   }
   const rev = revisarSku(normSku(sku), f, t);
@@ -506,8 +536,16 @@ async function registrar() {
   const bD = $('#discBanner'), bG = $('#destBanner');
   const mostrarDestino = texto => { bG.textContent = texto; bG.classList.remove('hide'); };
 
-  // --- Jaba por master (Regla 3) ---
-  const master = parseMaster(crudo);
+  // --- Jaba por master (Regla 3, validada contra el folio en v3.10) ---
+  const master = masterDelFolio(crudo, folio);
+  if (master && master.noEsta) {
+    anunciar('¡Atención! Esa jaba no está en la lista de este folio.');
+    if (navigator.vibrate) navigator.vibrate([80, 50, 80]);
+    bD.textContent = '⚠️ Ese master no está en la lista de este folio — no se registró.';
+    bD.classList.remove('hide');
+    ultLectura.ms = Date.now() + 4000;
+    return;
+  }
   if (master) {
     const d = { folio, sku: master.codigo, tienda: master.tienda, cant, ms: Date.now(), dev: DEV, nota: 'JABA-MASTER', _tmp: 'local-' + Date.now() + '-jaba' };
     anunciar('¡Jaba a la ' + master.tienda + '!'); // v3.4/3.5: anuncio y registro local al instante; la subida va en segundo plano
