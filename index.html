@@ -114,10 +114,11 @@ body.en-lobby .tabs,body.en-lobby .card{display:none}
   </div>
   <div class="bar"><i id="sumBar" style="width:0%"></i></div>
   <div class="mu" id="sumJabas" style="margin-top:6px"></div>
-  <div class="tabs" style="margin-top:12px">
+  <div class="tabs" id="faseTabs" style="margin-top:12px;display:none">
     <button id="faseRec" class="tab on" type="button">📥 Recepción</button>
     <button id="faseConf" class="tab" type="button">✅ Confirmación</button>
   </div>
+  <!-- v5.2: las pestanas Recepcion/Confirmacion se ocultan: el area del lobby decide el registro (Recepcion = recepcion; Tienda y Clientes = confirmacion). -->
 </div>
 
 <div class="card">
@@ -207,6 +208,10 @@ const TIPOS_AREA = { REC: ['SURTIDO'], TDA: ['ENTREGA'], CLI: ['CLIENTES'] }; //
 function folioTipo(f) { const r = D.maestro.find(x => String(x.folio) === String(f)); return (r && r.tipoFolio) ? String(r.tipoFolio) : 'SURTIDO'; }
 function aplicarArea() {
   document.body.classList.toggle('en-lobby', !AREA);
+  if (AREA) { // v5.2: la fase la manda el area
+    const fEsp = AREA === 'REC' ? 'REC' : 'CONF';
+    if (FASE !== fEsp) { FASE = fEsp; try { localStorage.setItem('inv_fase', fEsp); } catch (e) {} }
+  }
   const tit = { REC: '📥 Recepción', TDA: '🏪 Tienda (TDA)', CLI: '🚚 Entrega a clientes' }[AREA] || '';
   const at = $('#areaTitle'); if (at) at.textContent = tit;
   const lb = $('#tiendaLbl'); if (lb) lb.textContent = AREA === 'CLI' ? 'Jaula' : 'Tienda destino';
