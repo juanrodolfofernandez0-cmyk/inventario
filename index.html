@@ -432,8 +432,13 @@ function confDeRow(r, folio, mapaConf) {
   }
   return (mapaConf || mapaEscaneado(folio, 'CONF')).get(String(r.sku) + '|' + String(r.tienda)) || 0;
 }
+// v5.6 (9 dic 2026): en confirmación (TDA/Clientes) los escaneos llevan
+// nota CONFIRMACION y no tocan los conteos de recepción — por eso el resumen
+// de arriba y la lista de renglones se quedaban en 0/99 aunque la tarjeta de
+// confirmación sí avanzaba (Juan lo vio hoy con la 328: "0 progresos").
+// Ahora en fase CONF el "escaneado" de cada renglón es su confirmado.
 function filasActuales() {
-  const f = folioSel(), t = tiendaSel(), mapa = mapaEscaneado(f);
+  const f = folioSel(), t = tiendaSel(), mapa = mapaEscaneado(f, FASE === 'CONF' ? 'CONF' : undefined);
   return D.maestro
     .filter(r => String(r.folio) === String(f) && ['SKU', 'ROPA', 'VALE'].includes(r.tipo || 'SKU') && (t === 'Todas' || String(r.tienda) === String(t)))
     .map(r => {
@@ -511,24 +516,37 @@ function resumenReparto(sku, folio, rep) {
   }
   return { voz, pantalla: pantalla + (rep.excedente > 0 ? ' · ⚠️ ' + rep.excedente + ' excedente' : '') + (cambio ? ' · ' + cambio : '') };
 }
+// v5.5: la vista previa era muda — el error solo se veía en pantalla y Juan
+// lo pidió por voz (3 dic 2026). Se anuncia SOLO el error, con 500 ms de
+// espera: el escáner entrega el código completo de una vez, y al teclear a
+// mano cada tecla cancela el anuncio anterior, así no habla a medio código.
+// Solo se anuncia un mensaje nuevo por código; al cambiar el código (o al
+// vaciar el campo tras registrar) se permite anunciarlo de nuevo.
+let timerVozRev = null, ultimoErrorRev = '', skuVozRev = '';
+function anunciarErrorRevision(msg) {
+  if (!msg || msg === ultimoErrorRev) return;
+  if (timerVozRev) clearTimeout(timerVozRev);
+  timerVozRev = setTimeout(() => { timerVozRev = null; ultimoErrorRev = msg; anunciar(msg); }, 500);
+}
 function pintarRevision() {
   const sku = normCode($('#sku').value), f = folioSel(), t = tiendaSel();
   const bD = $('#discBanner'), bO = $('#okBanner'), bG = $('#destBanner');
   bD.classList.add('hide'); bO.classList.add('hide'); bG.classList.add('hide');
+  if (sku !== skuVozRev) { skuVozRev = sku; ultimoErrorRev = ''; if (timerVozRev) { clearTimeout(timerVozRev); timerVozRev = null; } }
   if (!sku || !f) return;
   if (FASE === 'CONF') { // v4.0: vista previa en modo confirmacion
     const mc = masterDelFolio(sku, f);
-    if (mc && mc.noEsta) { bD.textContent = '⚠️ Ese master no está en la lista de este folio'; bD.classList.remove('hide'); return; }
+    if (mc && mc.noEsta) { bD.textContent = '⚠️ Ese master no está en la lista de este folio'; bD.classList.remove('hide'); anunciarErrorRevision('¡Atención! Ese master no está en la lista de este folio.'); return; }
     if (mc) {
-      if (t && t !== 'Todas' && String(mc.tienda) !== String(t)) { bD.textContent = '⚠️ Esa jaba es de la tienda ' + mc.tienda + ', no de la ' + t; bD.classList.remove('hide'); return; }
+      if (t && t !== 'Todas' && String(mc.tienda) !== String(t)) { bD.textContent = '⚠️ Esa jaba es de la tienda ' + mc.tienda + ', no de la ' + t; bD.classList.remove('hide'); anunciarErrorRevision('¡Atención! Esa jaba es de la tienda ' + mc.tienda + ', no de la ' + t + '.'); return; }
       bO.textContent = '📦 Jaba de la tienda ' + mc.tienda + ' — lista para confirmar';
       bO.classList.remove('hide');
       return;
     }
-    if (!t || t === 'Todas') { bD.textContent = '⚠️ En confirmación elige primero la tienda'; bD.classList.remove('hide'); return; }
+    if (!t || t === 'Todas') { bD.textContent = '⚠️ En confirmación elige primero la tienda'; bD.classList.remove('hide'); anunciarErrorRevision('Elige primero la tienda para confirmar.'); return; }
     const fcv = filaConf(normSku(sku), f, t);
-    if (!fcv) { bD.textContent = '⚠️ Ese código no está en la lista de este folio'; bD.classList.remove('hide'); return; }
-    if (fcv.otra) { bD.textContent = '⚠️ Esa pieza va a la tienda ' + fcv.otra + ', no a la ' + t; bD.classList.remove('hide'); return; }
+    if (!fcv) { bD.textContent = '⚠️ Ese código no está en la lista de este folio'; bD.classList.remove('hide'); anunciarErrorRevision('¡Atención! Ese código no está en la lista de este folio.'); return; }
+    if (fcv.otra) { bD.textContent = '⚠️ Esa pieza va a la tienda ' + fcv.otra + ', no a la ' + t; bD.classList.remove('hide'); anunciarErrorRevision('¡Atención! Esa pieza va a la tienda ' + fcv.otra + ', no a la ' + t + '.'); return; }
     bO.textContent = '✅ Es de la ' + t + ' — confirmadas ' + confDeRow(fcv.row, f) + ' / ' + (Number(fcv.row.esperada) || 0);
     bO.classList.remove('hide');
     return;
@@ -542,10 +560,11 @@ function pintarRevision() {
   if (master && master.noEsta) {
     bD.textContent = '⚠️ Ese master no está en la lista de este folio — no se registrará';
     bD.classList.remove('hide');
+    anunciarErrorRevision('¡Atención! Ese master no está en la lista de este folio.');
     return;
   }
   const rev = revisarSku(normSku(sku), f, t);
-  if (!rev.ok) { bD.textContent = rev.msg + ' — si lo registras, quedará marcado como DISCREPANCIA'; bD.classList.remove('hide'); }
+  if (!rev.ok) { bD.textContent = rev.msg + ' — si lo registras, quedará marcado como DISCREPANCIA'; bD.classList.remove('hide'); anunciarErrorRevision(String(rev.msg).replace('⚠️ ', '') + '. Si lo registras quedará marcado como discrepancia.'); }
   else {
     const row = D.maestro.find(r => String(r.folio) === String(f) && String(r.sku) === String(normSku(sku)) && (t === 'Todas' || String(r.tienda) === String(t)));
     // El texto verde anuncia la tienda que sigue SEGUN EL REPARTO (la que toca
@@ -603,6 +622,12 @@ function render() {
   $('#sumRenglones').textContent = filasHdr.length ? completos + ' / ' + filasHdr.length : '–';
   $('#sumPiezas').textContent = filasHdr.length ? filasHdr.reduce((a, r) => a + r.escaneado, 0) + ' / ' + pzEsp : '–';
   $('#sumBar').style.width = pzEsp ? Math.min(100, Math.round(100 * filasHdr.reduce((a, r) => a + r.escaneado, 0) / pzEsp)) + '%' : '0%';
+  // v5.6: en confirmación las etiquetas de arriba decían "esc." aunque el
+  // número ya es de confirmados — se renombran para no confundir.
+  const capRen = $('#sumRenglones').nextElementSibling, capPz = $('#sumPiezas').nextElementSibling, capBul = $('#sumBultos').nextElementSibling;
+  if (capRen) capRen.textContent = FASE === 'CONF' ? 'renglones confirmados' : 'renglones completos';
+  if (capPz) capPz.textContent = FASE === 'CONF' ? 'piezas conf. / esperadas' : 'piezas esc. / esperadas';
+  if (capBul) capBul.textContent = FASE === 'CONF' ? 'bultos confirmados' : 'bultos del folio';
   $('#sumBar').className = filas.some(r => r.estado === 'excedido') ? 'excedido' : '';
 
   const chipTxt = { pendiente: 'Pendiente', parcial: 'Parcial', completo: '✔ Completo', excedido: '⚠️ Excedido' };
@@ -632,11 +657,14 @@ function render() {
   // DENTRO de las jabas y no suma como bulto: 218 + 1 + 20 + 4 = 243).
   const tF = tiendaSel();
   const filasFolio = D.maestro.filter(r => String(r.folio) === String(f) && (tF === 'Todas' || String(r.tienda) === String(tF)));
-  const mapaF = mapaEscaneado(f);
+  // v5.6: en confirmación (TDA/Clientes) los bultos también se cuentan con
+  // los registros CONFIRMACION, no con los de recepción (que quedan en 0).
+  const mapaF = mapaEscaneado(f, FASE === 'CONF' ? 'CONF' : undefined);
   const escDe = r => {
     if ((r.tipo || '') === 'JABA' || (r.tipo || '') === 'SUMINISTRO') {
       // los masters se escanean sin espacios (parseMaster): se cruza sin espacios
-      return escaneosVisibles().filter(x => String(x.folio) === String(f) && (x.nota || '') !== 'CONFIRMACION' && String(x.tienda) === String(r.tienda) && sinEsp(x.sku) === sinEsp(r.sku)).reduce((a, x) => a + (Number(x.cant) || 0), 0);
+      const esConf = FASE === 'CONF';
+      return escaneosVisibles().filter(x => String(x.folio) === String(f) && ((x.nota || '') === 'CONFIRMACION') === esConf && String(x.tienda) === String(r.tienda) && sinEsp(x.sku) === sinEsp(r.sku)).reduce((a, x) => a + (Number(x.cant) || 0), 0);
     }
     return mapaF.get(String(r.sku) + '|' + String(r.tienda)) || 0;
   };
