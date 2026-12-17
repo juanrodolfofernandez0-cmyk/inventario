@@ -200,6 +200,8 @@ let DPASS = ''; try { DPASS = localStorage.getItem('inv_pass') || ''; } catch (e
 let DEV = ''; try { DEV = localStorage.getItem('inv_dev') || ''; } catch (e) {}
 if (!DEV) { DEV = 'Disp-' + Math.random().toString(36).slice(2, 6).toUpperCase(); try { localStorage.setItem('inv_dev', DEV); } catch (e) {} }
 let PEND = []; try { PEND = JSON.parse(localStorage.getItem('inv_pend') || '[]'); } catch (e) { PEND = []; }
+let RECH = []; try { RECH = JSON.parse(localStorage.getItem('inv_rech') || '[]'); } catch (e) { RECH = []; } // v5.7: registros que el servidor RECHAZO (respondio ok:false). No se borran del equipo: quedan visibles y reintentables.
+let ultimoErrorServidor = '';
 let D = { maestro: [], escaneos: [] };
 try { const c = JSON.parse(localStorage.getItem('inv_cache') || 'null'); if (c && c.maestro) D = c; } catch (e) {}
 let lastScanId = ''; try { lastScanId = localStorage.getItem('inv_last') || ''; } catch (e) {}
@@ -326,9 +328,10 @@ function normCode(s) {
 }
 const sinEsp = s => String(s == null ? '' : s).replace(/\s+/g, '');
 const savePend = () => { try { localStorage.setItem('inv_pend', JSON.stringify(PEND)); } catch (e) {} };
+const saveRech = () => { try { localStorage.setItem('inv_rech', JSON.stringify(RECH)); } catch (e) {} };
 const saveCache = () => { try { localStorage.setItem('inv_cache', JSON.stringify(D)); } catch (e) {} };
 const saveLast = () => { try { localStorage.setItem('inv_last', lastScanId); } catch (e) {} };
-function setSync(t) { $('#sync').textContent = t + (PEND.length ? ' · ⏳ ' + PEND.length + ' por subir' : ''); }
+function setSync(t) { $('#sync').textContent = t + (PEND.length ? ' · ⏳ ' + PEND.length + ' por subir' : '') + (RECH.length ? ' · ⚠️ ' + RECH.length + ' rechazado(s) — toca aquí' : ''); }
 
 // ===== Comunicación con el servidor (patrón del checador) =====
 async function call(a, d) {
@@ -359,22 +362,43 @@ async function push(a, d) {
     return r;
   } catch (e) {
     PEND.push({ a, d }); savePend();
-    setSync('⚠️ Sin conexión: guardado en este equipo, se subirá solo');
+    setSync('⚠️ Guardado en este equipo, se subirá solo');
     return null;
   }
 }
+// v5.7 (17 dic 2026): la cola trataba igual "no hay conexion" que "el servidor
+// respondio y RECHAZO el registro" (ok:false), y al fallar el PRIMERO de la
+// cola se detenia todo el envio (break): un solo registro rechazado bloqueaba
+// la subida entera para siempre. Asi se quedaron atorados los escaneos desde
+// el 9 dic: el servidor si respondia (el get bajaba el maestro fresco y la
+// pantalla decia "Sincronizado"), pero ningun escaneo subia. Ahora:
+//  - Sin transporte (fetch falla o la respuesta no es JSON): se detiene el
+//    envio y la cola queda intacta; se reintenta al volver la conexion.
+//  - Si el servidor respondio ok:false, ese registro se APARTA a la lista de
+//    rechazados (RECH, guardada en el equipo, con el motivo) y la subida SIGUE
+//    con los demas. Nada se borra del telefono: el motivo queda visible en la
+//    linea de sincronizacion y tocandola se reintentan los rechazados.
+//  - Un delScan cuyo escaneo ya no existe en el servidor se da por cumplido.
 async function flushPend() {
   if (!API || !PEND.length) return;
   for (const p of PEND.slice()) {
-    try {
-      const r = await call(p.a, p.d);
-      if (!r.ok) throw new Error(r.error || 'error');
+    let r;
+    try { r = await call(p.a, p.d); } catch (e) { break; } // sin transporte: la cola queda intacta
+    if (r && r.ok) {
       if (p.a === 'scan' && r.id) { lastScanId = r.id; saveLast(); }
       PEND.splice(PEND.indexOf(p), 1);
-    } catch (e) { break; }
+    } else if (p.a === 'delScan' && r && r.error === 'escaneo no encontrado') {
+      PEND.splice(PEND.indexOf(p), 1); // el deshacer ya se cumplio: ese escaneo ya no esta en el servidor
+    } else {
+      PEND.splice(PEND.indexOf(p), 1);
+      RECH.push({ a: p.a, d: p.d, error: (r && r.error) || 'error', cuando: Date.now() });
+      saveRech();
+      ultimoErrorServidor = (r && r.error) || 'error';
+    }
   }
   savePend();
-  if (!PEND.length) setSync('☁️ Sincronizado con Google Sheets');
+  if (!PEND.length && !RECH.length) setSync('☁️ Sincronizado con Google Sheets');
+  else if (ultimoErrorServidor) setSync('⚠️ El servidor rechazó registro(s): ' + ultimoErrorServidor);
 }
 // v3.5: subida en segundo plano de la cola local, sin bloquear la pantalla.
 // Al terminar de subir, una sola sincronizacion reconcilia los ids reales.
@@ -397,7 +421,8 @@ async function pull() {
     D.maestro = r.maestro || [];
     D.escaneos = r.escaneos || [];
     saveCache();
-    setSync('☁️ Sincronizado con Google Sheets');
+    if (RECH.length) setSync('⚠️ Sincronizado, pero el servidor rechazó ' + RECH.length + ' registro(s): ' + (ultimoErrorServidor || (RECH[RECH.length - 1] || {}).error || ''));
+    else setSync('☁️ Sincronizado con Google Sheets');
     render();
     return true;
   } catch (e) {
@@ -942,6 +967,20 @@ function alLeerSku(texto) {
 
 // ===== Eventos e inicio =====
 $('#folioSel').addEventListener('change', async () => { try { localStorage.setItem('inv_folio', folioSel()); } catch (e) {} render(); await pull(); });
+// v5.7: tocar la linea de sincronizacion muestra los registros que el servidor
+// rechazo y ofrece reintentarlos (vuelven al final de la cola).
+$('#sync').addEventListener('click', async () => {
+  if (!RECH.length) return;
+  const motivos = [...new Set(RECH.map(x => x.error))].join(' · ');
+  if (confirm('El servidor rechazó ' + RECH.length + ' registro(s).\nMotivo(s): ' + motivos + '\n\nSiguen guardados en este equipo. ¿Reintentar subirlos ahora?')) {
+    RECH.forEach(x => PEND.push({ a: x.a, d: x.d }));
+    RECH = []; saveRech(); savePend(); ultimoErrorServidor = '';
+    setSync('⏳ Reintentando la subida…');
+    await subirEnFondo();
+    if (!PEND.length && !RECH.length) setSync('☁️ Sincronizado con Google Sheets');
+    render();
+  }
+});
 $('#tiendaSel').addEventListener('change', () => { try { localStorage.setItem('inv_tienda', tiendaSel()); } catch (e) {} render(); });
 $('#sku').addEventListener('input', pintarRevision);
 $('#sku').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); registrar(); } });
